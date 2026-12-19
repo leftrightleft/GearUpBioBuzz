@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Create a GitHub issue and post to Discord (test server on personal fork)
+        description: Create a GitHub issue (leave unchecked to preview only)
         type: boolean
         required: false
         default: false
@@ -62,7 +62,7 @@ jobs:
           output-schema-file: .github/gearup/report.schema.json
           permission-profile: ':read-only'
           safety-strategy: drop-sudo
-      - name: Preview the issue and Discord message in the run summary
+      - name: Preview the GitHub issue in the run summary
         if: steps.context.outputs.changed == 'true'
         env:
           REPORT: ${{ steps.codex.outputs.final-message }}
@@ -92,12 +92,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Archive the review and send one message
+      - name: Create the weekly review issue
         env:
           REPORT: ${{ needs.review.outputs.report }}
           BASE: ${{ needs.review.outputs.base }}
           DAY: ${{ needs.review.outputs.day }}
           GH_TOKEN: ${{ github.token }}
           PUBLISH_REQUESTED: ${{ inputs.publish }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python3 -I .github/gearup/review.py publish

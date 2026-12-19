@@ -1,4 +1,4 @@
-"""Offline tests. Real temporary Git history, in-memory GitHub and Discord."""
+"""Offline tests. Real temporary Git history, in-memory GitHub Issues."""
 import copy
 from contextlib import ExitStack, chdir
 import json
@@ -11,15 +11,17 @@ from urllib.error import HTTPError
 import review as bot
 
 PATH = "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/subsystems/Turret.kt"
+FINDING = dict(
+    key="turret-derivative", title="Save the previous error", path=PATH, line=1,
+    evidence="The previous error stays at zero.", suggestion="Update it once per loop.",
+    detail="The numerator remains equal to the full error on every loop.",
+    test="Log a steady error. The derivative should settle to zero.", status="New", prior_issue=0)
 REPORT = dict(
     week="You changed turret timing. Check the derivative before tuning the gains again.",
     idea="Try one shared position calculation for aiming and shooter speed.",
     practice="Compare the same target at two loop intervals.",
-    concept="With constant error, the derivative should settle to zero.",
-    findings=[dict(key="turret-derivative", title="Save the previous error", path=PATH, line=1,
-                   evidence="The previous error stays at zero.", suggestion="Update it once per loop.",
-                   detail="The numerator remains equal to the full error on every loop.",
-                   test="Log a steady error. The derivative should settle to zero.", status="New", prior_issue=0)])
+    areas=[dict(name="Shooter & turret", change="The tuning controls now run in the driver loop.",
+                findings=[FINDING])])
 
 
 def commit(path, text, old=False):
@@ -44,35 +46,25 @@ class Weekly(unittest.TestCase):
             GITHUB_REPOSITORY="GearUp12499-org/GearUpBioBuzz", GITHUB_RUN_ID="5",
             GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/master",
             PUBLISH_REQUESTED="false",
-            DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/1/fake",
             GITHUB_OUTPUT="out", GITHUB_STEP_SUMMARY="summary", GH_TOKEN="fake",
             REPORT=json.dumps(REPORT))))
         (work / "weekly-review.md").write_text((bot.HERE / "weekly-review.md").read_text())
         stack.enter_context(patch.object(bot, "HERE", work))
-        stack.enter_context(patch.object(bot, "request", side_effect=self.mock_request))
-        self.issues, self.discord, self.reject_delivery = [], [], False
+        stack.enter_context(patch.object(bot, "github", side_effect=self.mock_github))
+        self.issues = []
         bot.git("init", "-q")
         bot.git("config", "user.name", "Test")
         bot.git("config", "user.email", "test@example.invalid")
         self.base = commit(PATH, "old", old=True)
 
-    def mock_request(self, url, payload=None, method="GET", token=None):
-        if "discord.com/" in url:
-            self.assertIsNone(token)
-            self.assertIn("?wait=true&with_components=true", url)
-            if self.reject_delivery:
-                raise HTTPError(url, 429, "test", None, None)
-            self.discord.append(payload)
-            return {"id": "1"}
+    def mock_github(self, suffix="", payload=None, method="GET"):
         if method == "GET":
-            self.assertIn("state=all", url)
+            self.assertIn("state=all", suffix)
             return copy.deepcopy(self.issues)
-        if method == "POST":
-            self.issues.insert(0, dict(payload, number=11+len(self.issues),
-                                      user={"login": "github-actions[bot]"}, state="open"))
-        else:
-            self.assertEqual(method, "PATCH")
-            self.issues[0].update(payload)
+        self.assertEqual(method, "POST")
+        self.assertEqual(suffix, "")
+        self.issues.insert(0, dict(payload, number=11+len(self.issues),
+                                   user={"login": "github-actions[bot]"}, state="open"))
         return self.issues[0]
 
     def prepare(self):
@@ -91,9 +83,9 @@ class Weekly(unittest.TestCase):
         self.assertEqual(json.loads(Path("history.json").read_text()), [])
         output = Path("summary").read_text()
         self.assertIn("Personal fork preview only", output)
-        self.assertIn("Discord preview", output)
+        self.assertIn("# [Test] Gear Up", output)
         self.assertIn("https://github.com/leftrightleft/GearUpBioBuzz/blob/", output)
-        bot.request.assert_not_called()
+        bot.github.assert_not_called()
 
     def test_personal_publish_guards(self):
         commit(PATH, "new")
@@ -108,43 +100,32 @@ class Weekly(unittest.TestCase):
                                PUBLISH_REQUESTED=publish, GITHUB_REF="refs/heads/" + branch)
                 with self.assertRaisesRegex(ValueError, "Publishing requires"):
                     bot.publish(REPORT)
-                bot.request.assert_not_called()
+                bot.github.assert_not_called()
 
-    def test_personal_issue_and_discord(self):
+    def test_personal_issue_only(self):
         bot.ENV.update(GITHUB_REPOSITORY="leftrightleft/GearUpBioBuzz", PUBLISH_REQUESTED="true")
         sha = commit(PATH, "new")
         self.assertTrue(self.prepare())
         bot.publish(REPORT)
         self.assertEqual(len(self.issues), 1)
         self.assertTrue(self.issues[0]["title"].startswith("[Test]"))
-        self.assertEqual(len(self.discord), 1)
-        text = bot.preview_text(self.discord[0])
-        self.assertIn("[Test]", text)
-        self.assertIn("https://github.com/leftrightleft/GearUpBioBuzz/issues/11", text)
+        text = self.issues[0]["body"]
+        self.assertIn("https://github.com/leftrightleft/GearUpBioBuzz/issues/11", Path("summary").read_text())
         self.assertIn(bot.footer(), text)
         self.assertNotIn("GearUp12499-org", text)
-        self.assertIn("Discord confirmed", Path("summary").read_text())
+        self.assertEqual([call.args[2] for call in bot.github.call_args_list if len(call.args) > 2], ["POST"])
         bot.ENV["GITHUB_RUN_ID"] = "6"
         self.assertFalse(self.prepare())
         commit(PATH, "updated")
         self.assertTrue(self.prepare())
         self.assertEqual(bot.ENV["BASE"], sha)
         self.assertEqual(json.loads(Path("history.json").read_text())[0]["number"], 11)
-        self.assertEqual(len(self.discord), 1)
-
-    def test_personal_missing_webhook(self):
-        bot.ENV.update(GITHUB_REPOSITORY="leftrightleft/GearUpBioBuzz",
-                       PUBLISH_REQUESTED="true", DISCORD_WEBHOOK_URL="")
-        commit(PATH, "new")
-        self.assertTrue(self.prepare())
-        with self.assertRaisesRegex(ValueError, "DISCORD_WEBHOOK_URL"):
-            bot.publish(REPORT)
-        self.assertFalse(self.issues or self.discord)
+        self.assertEqual(len(self.issues), 1)
 
     def test_no_change(self):
         self.assertFalse(self.prepare())
         bot.publish(REPORT)
-        self.assertFalse(self.discord or self.issues or Path("run-prompt.md").exists())
+        self.assertFalse(self.issues or Path("run-prompt.md").exists())
 
     def test_docs_and_revert(self):
         commit("README.md", "readme")
@@ -181,21 +162,18 @@ class Weekly(unittest.TestCase):
         self.assertTrue(self.prepare())
         bot.main("preview")
         self.assertIn("Disable workflow", Path("summary").read_text())
-        self.assertFalse(self.issues or self.discord)
+        self.assertFalse(self.issues)
 
     def test_history_and_replay(self):
         first = commit(PATH, "new")
         self.assertTrue(self.prepare())
         bot.publish(REPORT)
         bot.publish(REPORT)
-        self.assertEqual(len(self.discord), 1)
         self.assertEqual(len(self.issues), 1)
-        self.assertIn("/issues/11", bot.preview_text(self.discord[0]))
-        self.assertEqual(self.discord[0]["allowed_mentions"]["parse"], [])
-        for value in [self.issues[0]["body"], bot.preview_text(self.discord[0])]:
-            for phrase in ["Disable workflow", "Cancel workflow", "/actions/runs/5",
-                           "/actions/workflows/weekly-review.yml"]:
-                self.assertIn(phrase, value)
+        self.assertIn("already exists", Path("summary").read_text())
+        for phrase in ["Disable workflow", "Cancel workflow", "/actions/runs/5",
+                       "/actions/workflows/weekly-review.yml"]:
+            self.assertIn(phrase, self.issues[0]["body"])
         self.issues[0]["state"] = "closed"
         bot.ENV["GITHUB_RUN_ID"] = "6"
         self.assertFalse(self.prepare())
@@ -204,10 +182,10 @@ class Weekly(unittest.TestCase):
         self.assertEqual(bot.ENV["BASE"], first)
         self.assertIn("turret-derivative", Path("run-prompt.md").read_text())
         follow = copy.deepcopy(REPORT)
-        follow["findings"][0].update(status="Fixed in code", prior_issue=11)
+        follow["areas"][0]["findings"][0].update(status="Fixed in code", prior_issue=11)
         bot.publish(follow)
         self.assertIn("Earlier review #11", self.issues[0]["body"])
-        self.assertEqual(len(self.discord), 2)
+        self.assertEqual(len(self.issues), 2)
 
     def test_untrusted_issue(self):
         self.issues.append(dict(number=7,user={"login":"someone"},body=
@@ -217,145 +195,111 @@ class Weekly(unittest.TestCase):
     def test_empty_result(self):
         commit(PATH, "new")
         self.prepare()
-        bot.publish({k: [] if k == "findings" else "" for k in REPORT})
-        self.assertFalse(self.discord or self.issues)
+        bot.publish({k: [] if k == "areas" else "" for k in REPORT})
+        self.assertFalse(self.issues)
 
     def test_bad_line_reference_and_mention(self):
         commit(PATH, "new")
         self.prepare()
         for bad in [dict(line=234), dict(prior_issue=8), dict(title="@everyone")]:
             invalid = copy.deepcopy(REPORT)
-            invalid["findings"][0].update(bad)
+            invalid["areas"][0]["findings"][0].update(bad)
             with self.assertRaises(ValueError):
                 bot.publish(invalid)
-        self.assertFalse(self.discord or self.issues)
+        self.assertFalse(self.issues)
 
-    def test_rejected_retry(self):
-        commit(PATH, "new")
-        self.prepare()
-        self.reject_delivery = True
-        with self.assertRaises(RuntimeError):
-            bot.publish(REPORT)
-        self.reject_delivery = False
-        bot.publish(REPORT)
-        self.assertEqual(len(self.issues), 1)
-        self.assertEqual(len(self.discord), 1)
-
-    def test_overflow_moves_only_the_optional_note_to_github(self):
-        commit(PATH, "new")
-        self.prepare()
-        data = dict(REPORT, week="W" * 250, practice="P" * 175, idea="I" * 160, concept="C" * 190)
-        data["findings"] = [
-            dict(REPORT["findings"][0], key=f"item-{i}", title=f"Check {i} " + "T" * 38,
-                 evidence="E" * 185, suggestion=f"Set `x = {i}` " + "S" * 90,
-                 test=f"Verify {i} " + "K" * 105) for i in range(4)]
-        original = copy.deepcopy(data)
-        title, body, _ = bot.render(data, [])
-        full = bot.build_message(title, data, bot.MAX_ISSUE_NUMBER, [])
-        self.assertGreater(bot.units(bot.preview_text(full)), 4000)
-        preview = bot.discord_message(title, data, None)
-        bot.publish(data)
-        self.assertEqual(data, original)
-        self.assertEqual(len(self.discord), 1)
-        self.assertIn(data["concept"], self.issues[0]["body"])
-        self.assertIn(body, self.issues[0]["body"])
-        self.assertEqual(preview["components"][:-1], self.discord[0]["components"][:-1])
-        for payload in (preview, self.discord[0], bot.discord_message(title, data, bot.MAX_ISSUE_NUMBER)):
-            text = bot.preview_text(payload)
-            self.assertLessEqual(bot.units(text), 4000)
-            self.assertNotIn(data["concept"], text)
-            for k in ("week", "practice", "idea"):
-                self.assertIn(data[k], text)
-            self.assertEqual(text.count(PATH + "#L1"), 4)
-            for finding in data["findings"]:
-                for k in ("title", "evidence", "suggestion", "test"):
-                    self.assertIn(finding[k], text)
-            self.assertTrue(payload["components"][-1]["content"].endswith(bot.footer()))
-        self.assertIn("/issues/11", bot.preview_text(self.discord[0]))
-
-    def test_compact_locations_preserve_actions_and_checks(self):
-        commit(PATH, "new")
-        self.prepare()
-        items = [dict(REPORT["findings"][0], key=f"item-{i}", evidence="E" * 575,
-                      test=f"Check {i} with a full load.") for i in range(4)]
-        bot.publish(dict(REPORT, findings=items))
-        text = bot.preview_text(self.discord[0])
-        self.assertLessEqual(bot.units(text), 4000)
-        self.assertEqual(text.count("Turret.kt · L1"), 4)
-        self.assertNotIn("/blob/", text)
-        self.assertEqual(self.issues[0]["body"].count(PATH + "#L1"), 4)
-        for item in items:
-            for k in ("evidence", "suggestion", "test"):
-                self.assertIn(item[k], text)
-
-    def test_long_evidence_keeps_whole_test(self):
-        commit(PATH, "new")
+    def test_area_layout_and_preview_match(self):
+        sha = commit(PATH, "new")
         self.prepare()
         data = copy.deepcopy(REPORT)
-        data["findings"][0].update(test="😀" * 1100, evidence="😀" * 1100)
-        bot.publish(data)
-        text = bot.preview_text(self.discord[0])
-        self.assertLessEqual(bot.units(text), 4000)
-        self.assertIn("😀" * 1100, text)
-        self.assertEqual(self.issues[0]["body"].count("😀"), 2200)
+        area = data["areas"][0]
+        first = area["findings"][0]
+        auto = dict(first, key="mirror", title="Mirror the route", detail="",
+                    evidence="Both sides turn left.", suggestion="Flip the heading.",
+                    test="Check for opposite turns on blue and red.")
+        data["areas"] = [dict(name="Auto", change="Parking is selectable.", findings=[auto]),
+                         dict(name="Vision", change="", findings=[]),
+                         dict(name="TeleOp", change="The trigger now slows the drive.", findings=[]),
+                         area]
+        bot.ENV["REPORT"] = json.dumps(data)
+        bot.main("preview")
+        self.assertFalse(self.issues)
+        bot.main("publish")
+        issue = self.issues[0]
+        body = bot.history()[0]["body"]
+        self.assertEqual(Path("summary").read_text().split("\n[Review #")[0], "# " + issue["title"] + "\n\n" + body)
+        self.assertNotIn("## 📷 Vision", body)
+        self.assertEqual(body.count("## 🧭 Auto"), 1)
+        self.assertEqual(body.count("- [ ] **Check**"), 2)
+        self.assertEqual(body.count("<details>"), 1)
+        self.assertIn(f"/blob/{sha}/{PATH}#L1", body)
+        self.assertIn("<!-- Key `turret-derivative` -->", body)
+        order = [data["week"], "## 🧭 Auto", "### Mirror the route", "## 🎮 TeleOp",
+                 "The trigger now slows the drive.", "## 🎯 Shooter & turret", first["title"],
+                 first["evidence"], first["suggestion"], first["test"], "<details>", first["detail"],
+                 "</details>", "## 🧪 At practice", "- [ ] " + data["practice"], data["idea"], bot.footer()]
+        positions = [body.index(label) for label in order]
+        self.assertEqual(positions, sorted(positions))
 
-    def test_oversized_actions_fail_before_creating_issue(self):
+    def test_no_defects(self):
         commit(PATH, "new")
         self.prepare()
+        bot.publish(dict(REPORT, areas=[dict(name="Auto", change="You added parking.", findings=[])],
+                         idea="", practice=""))
+        body = self.issues[0]["body"]
+        self.assertIn("## 🧭 Auto", body)
+        self.assertIn("You added parking.", body)
+        for unused in ("### ", "- [ ]", "<details>", "At practice", "Worth trying"):
+            self.assertNotIn(unused, body)
+
+    def test_all_area_names_render(self):
+        commit(PATH, "new")
+        self.prepare()
+        names = bot.SCHEMA["properties"]["areas"]["items"]["properties"]["name"]["enum"]
+        self.assertEqual(set(names), set(bot.ICONS))
+        areas = [dict(name=name, change="Updated.", findings=[]) for name in names]
+        _, body = bot.render(dict(REPORT, areas=areas), [])
+        for name in names:
+            self.assertIn(f"## {bot.ICONS[name]} {name}", body)
+
+    def test_reject_invalid_groups(self):
+        commit(PATH, "new")
+        self.prepare()
+        area = REPORT["areas"][0]
+        item = area["findings"][0]
+        for areas in [[dict(area, name="Invalid")], [area, area], [area, dict(area, name="Auto")],
+                      [area, dict(area, name="Auto", findings=[dict(item, key=f"key-{i}") for i in range(4)])]]:
+            with self.subTest(names=[a["name"] for a in areas]), self.assertRaises(ValueError):
+                bot.publish(dict(REPORT, areas=areas))
+        self.assertFalse(self.issues)
+
+    def test_previous_issue_format(self):
+        self.issues.append(dict(number=7, user={"login": "github-actions[bot]"}, state="closed", body=
+            f"<!-- gearup-weekly:v1 run=1 head={self.base} delivery=sent -->\r\nKey `turret-derivative`"))
+        commit(PATH, "new")
+        self.assertTrue(self.prepare())
+        self.assertEqual(bot.ENV["BASE"], self.base)
         data = copy.deepcopy(REPORT)
-        data["findings"][0].update(test="😀" * 1100, suggestion="😀" * 1100)
-        with self.assertRaisesRegex(ValueError, "Required review content"):
-            bot.publish(data)
-        self.assertFalse(self.discord or self.issues)
-
-    def test_every_finding_is_actionable_in_discord(self):
-        commit(PATH, "new")
-        self.prepare()
-        data = copy.deepcopy(REPORT)
-        first = data["findings"][0]
-        data["findings"] = [dict(first, key="check-" + str(i), test=f"Run experiment {i}")
-                            for i in range(4)]
+        data["areas"][0]["findings"][0].update(status="Fixed in code", prior_issue=7)
         bot.publish(data)
-        self.assertEqual(len(self.discord), 1)
-        msg = self.discord[0]
-        self.assertEqual(msg["username"], "Gear Up Software Review")
-        self.assertEqual(msg["flags"], 32768)
-        self.assertNotIn("content", msg)
-        self.assertNotIn("embeds", msg)
-        cards = [b for b in msg["components"] if b["type"] == 17]
-        self.assertEqual(len(cards), 5)
-        for item, card in zip(data["findings"], cards):
-            text = card["components"][0]["content"]
-            for field in ("title", "evidence", "suggestion", "test"):
-                self.assertIn(item[field], text)
-            self.assertIn(PATH + "#L1", text)
+        body = self.issues[0]["body"]
+        self.assertIn("[Previous review]", body)
+        self.assertIn("Earlier review #7", body)
+        self.assertIn("**What changed**", body)
+        self.assertNotIn("**Try this**", body)
 
-    def test_footer_and_issue_detail(self):
+    def test_complete_issue_with_long_details(self):
         commit(PATH, "new")
         self.prepare()
-        bot.publish(REPORT)
-        payload = self.discord[0]
-        blocks = payload["components"]
-        self.assertEqual(blocks[-2]["type"], 14)
-        self.assertEqual(blocks[-1]["type"], 10)
-        tail = blocks[-1]["content"]
-        self.assertIn("Read the full write-up in GitHub issue #11", tail)
-        self.assertIn(bot.root() + "/issues/11", tail)
-        self.assertTrue(tail.endswith(bot.footer()))
-        for b in blocks[:-1]:
-            self.assertNotIn("/issues/", str(b))
-            self.assertNotIn("Disable workflow", str(b))
-            self.assertNotIn("Cancel workflow", str(b))
-        detail = REPORT["findings"][0]["detail"]
-        self.assertIn(detail, self.issues[0]["body"])
-        self.assertNotIn(detail, bot.preview_text(payload))
-
-    def test_quiet_card(self):
-        data = dict(REPORT, findings=[], practice="", idea="", concept="")
-        payload = bot.discord_message("Review", data, 99)
-        self.assertEqual([x["type"] for x in payload["components"]], [10, 14, 10])
-        self.assertIn("/issues/99", bot.preview_text(payload))
-        self.assertIn(bot.footer(), bot.preview_text(payload))
+        area = REPORT["areas"][0]
+        items = [dict(area["findings"][0], key=f"change-{i}", detail=f"Example {i} " + "A" * 1030)
+                 for i in range(4)]
+        bot.publish(dict(REPORT, areas=[dict(area, findings=items)]))
+        body = self.issues[0]["body"]
+        self.assertGreater(len(body), 4000)
+        for finding in items:
+            self.assertIn(finding["detail"], body)
+        self.assertTrue(body.endswith(bot.footer()))
 
 
 if __name__ == "__main__":
