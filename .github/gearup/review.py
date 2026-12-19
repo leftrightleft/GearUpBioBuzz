@@ -81,7 +81,11 @@ def changes(base, head):
 
 def prepare():
     head = ENV["GITHUB_SHA"]
-    prior = history()
+    # Personal previews use the weekly diff even when Issues is disabled on the fork.
+    fork_preview = ENV["GITHUB_REPOSITORY"].lower() == "leftrightleft/gearupbiobuzz"
+    prior = [] if fork_preview else history()
+    if fork_preview:
+        summary("Personal fork preview only. No issue will be created and nothing will be sent to Discord.")
     week = weekly_base(head)
     base = prior[0]["head"] if prior else week
     # Refuse to silently lose history after a force push.
@@ -229,6 +233,8 @@ def preview_text(payload):
 
 
 def publish(report):
+    check(ENV["GITHUB_REPOSITORY"].lower() == "gearup12499-org/gearupbiobuzz",
+          "Publishing is disabled outside the team repository.")
     if not changes(ENV["BASE"], ENV["GITHUB_SHA"]):
         summary("No net changes. Nothing published.")
         return

@@ -80,6 +80,26 @@ class Weekly(unittest.TestCase):
         bot.ENV.update(BASE=vals["base"], DAY=vals["day"])
         return vals["changed"] == "true"
 
+    def test_personal_preview_without_issues(self):
+        bot.ENV["GITHUB_REPOSITORY"] = "leftrightleft/GearUpBioBuzz"
+        commit(PATH, "new")
+        self.assertTrue(self.prepare())
+        bot.main("preview")
+        self.assertEqual(json.loads(Path("history.json").read_text()), [])
+        output = Path("summary").read_text()
+        self.assertIn("Personal fork preview only", output)
+        self.assertIn("Discord preview", output)
+        self.assertIn("https://github.com/leftrightleft/GearUpBioBuzz/blob/", output)
+        bot.request.assert_not_called()
+
+    def test_personal_publish_blocked(self):
+        bot.ENV["GITHUB_REPOSITORY"] = "leftrightleft/GearUpBioBuzz"
+        commit(PATH, "new")
+        self.prepare()
+        with self.assertRaisesRegex(ValueError, "Publishing is disabled"):
+            bot.publish(REPORT)
+        bot.request.assert_not_called()
+
     def test_no_change(self):
         self.assertFalse(self.prepare())
         bot.publish(REPORT)
