@@ -11,6 +11,8 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 ENV = os.environ
+FORK = "leftrightleft/gearupbiobuzz"
+TEAM = "gearup12499-org/gearupbiobuzz"
 HERE = Path(__file__).parent
 SCOPE = [":(glob)TeamCode/**/*.java", ":(glob)TeamCode/**/*.kt",
          "TeamCode/build.gradle", "TeamCode/build.gradle.kts", "build.gradle",
@@ -81,10 +83,16 @@ def changes(base, head):
 
 def prepare():
     head = ENV["GITHUB_SHA"]
-    # Personal previews use the weekly diff even when Issues is disabled on the fork.
-    fork_preview = ENV["GITHUB_REPOSITORY"].lower() == "leftrightleft/gearupbiobuzz"
-    prior = [] if fork_preview else history()
-    if fork_preview:
+    fork = ENV["GITHUB_REPOSITORY"].lower() == FORK
+    preview = fork and ENV.get("PUBLISH_REQUESTED") != "true"
+    try:
+        prior = history()
+    except urllib.error.HTTPError as exc:
+        if not preview or exc.code != 410:
+            raise
+        prior = []
+        summary("Issues disabled. Using the seven-day diff for this preview.")
+    if preview:
         summary("Personal fork preview only. No issue will be created and nothing will be sent to Discord.")
     week = weekly_base(head)
     base = prior[0]["head"] if prior else week
@@ -147,6 +155,8 @@ def render(report, prior):
     sha, base, day = ENV["GITHUB_SHA"], ENV["BASE"], ENV["DAY"]
     check(re.fullmatch(r"[a-f0-9]{40}", base), "Invalid base commit.")
     title = "Gear Up 12499 | Software review · " + day
+    if ENV["GITHUB_REPOSITORY"].lower() == FORK:
+        title = "[Test] " + title
     body = [f"[Reviewed commit]({root()}/commit/{sha})"]
     if base != "4b825dc642cb6eb9a060e54bf8d69288fbee4904":
         body[0] += f" · [Changes reviewed]({root()}/compare/{base}...{sha})"
@@ -233,8 +243,11 @@ def preview_text(payload):
 
 
 def publish(report):
-    check(ENV["GITHUB_REPOSITORY"].lower() == "gearup12499-org/gearupbiobuzz",
-          "Publishing is disabled outside the team repository.")
+    repo = ENV["GITHUB_REPOSITORY"].lower()
+    manual_test = (repo == FORK and ENV.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+                   and ENV.get("PUBLISH_REQUESTED") == "true"
+                   and ENV.get("GITHUB_REF") in ("refs/heads/master", "refs/heads/weekly-software-review"))
+    check(repo == TEAM or manual_test, "Publishing requires an authorized repository and run.")
     if not changes(ENV["BASE"], ENV["GITHUB_SHA"]):
         summary("No net changes. Nothing published.")
         return
@@ -274,6 +287,7 @@ def publish(report):
     except Exception:
         raise RuntimeError("Discord delivery uncertain. Check the channel. No automatic resend.") from None
     github(f"/{number}", {"body": marked("sent")}, "PATCH")
+    summary("Discord confirmed delivery of the review.")
 
 
 def main(mode):

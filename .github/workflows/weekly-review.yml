@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish to GitHub Issues and Discord (team repo only, ignored on personal fork)
+        description: Create a GitHub issue and post to Discord (test server on personal fork)
         type: boolean
         required: false
         default: false
@@ -50,6 +50,7 @@ jobs:
         id: context
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISH_REQUESTED: ${{ inputs.publish }}
         run: python3 -I .github/gearup/review.py prepare
       - name: Review the robot code
         if: steps.context.outputs.changed == 'true'
@@ -72,11 +73,15 @@ jobs:
   publish:
     needs: review
     if: >-
-      success() && github.repository == 'GearUp12499-org/GearUpBioBuzz' &&
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      needs.review.outputs.changed == 'true' &&
-      ((github.event_name == 'schedule' && vars.WEEKLY_REVIEW_ENABLED == 'true') ||
-       (github.event_name == 'workflow_dispatch' && inputs.publish))
+      success() && needs.review.outputs.changed == 'true' &&
+      ((github.repository == 'GearUp12499-org/GearUpBioBuzz' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+        ((github.event_name == 'schedule' && vars.WEEKLY_REVIEW_ENABLED == 'true') ||
+         (github.event_name == 'workflow_dispatch' && inputs.publish))) ||
+       (github.repository == 'leftrightleft/GearUpBioBuzz' &&
+        github.event_name == 'workflow_dispatch' && inputs.publish &&
+        (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+         github.ref == 'refs/heads/weekly-software-review')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -93,5 +98,6 @@ jobs:
           BASE: ${{ needs.review.outputs.base }}
           DAY: ${{ needs.review.outputs.day }}
           GH_TOKEN: ${{ github.token }}
+          PUBLISH_REQUESTED: ${{ inputs.publish }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python3 -I .github/gearup/review.py publish

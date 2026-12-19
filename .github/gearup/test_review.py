@@ -42,6 +42,8 @@ class Weekly(unittest.TestCase):
         stack.enter_context(chdir(work))
         stack.enter_context(patch.dict(bot.ENV, dict(
             GITHUB_REPOSITORY="GearUp12499-org/GearUpBioBuzz", GITHUB_RUN_ID="5",
+            GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/master",
+            PUBLISH_REQUESTED="false",
             DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/1/fake",
             GITHUB_OUTPUT="out", GITHUB_STEP_SUMMARY="summary", GH_TOKEN="fake",
             REPORT=json.dumps(REPORT))))
@@ -83,7 +85,8 @@ class Weekly(unittest.TestCase):
     def test_personal_preview_without_issues(self):
         bot.ENV["GITHUB_REPOSITORY"] = "leftrightleft/GearUpBioBuzz"
         commit(PATH, "new")
-        self.assertTrue(self.prepare())
+        with patch.object(bot, "history", side_effect=HTTPError("url", 410, "disabled", None, None)):
+            self.assertTrue(self.prepare())
         bot.main("preview")
         self.assertEqual(json.loads(Path("history.json").read_text()), [])
         output = Path("summary").read_text()
@@ -92,13 +95,51 @@ class Weekly(unittest.TestCase):
         self.assertIn("https://github.com/leftrightleft/GearUpBioBuzz/blob/", output)
         bot.request.assert_not_called()
 
-    def test_personal_publish_blocked(self):
-        bot.ENV["GITHUB_REPOSITORY"] = "leftrightleft/GearUpBioBuzz"
+    def test_personal_publish_guards(self):
         commit(PATH, "new")
-        self.prepare()
-        with self.assertRaisesRegex(ValueError, "Publishing is disabled"):
+        for repo, event, publish, branch in [
+            (bot.FORK, "workflow_dispatch", "false", "master"),
+            (bot.FORK, "schedule", "true", "master"),
+            (bot.FORK, "workflow_dispatch", "true", "other"),
+            ("someone/gearupbiobuzz", "workflow_dispatch", "true", "master"),
+        ]:
+            with self.subTest(repo=repo, event=event, branch=branch):
+                bot.ENV.update(GITHUB_REPOSITORY=repo, GITHUB_EVENT_NAME=event,
+                               PUBLISH_REQUESTED=publish, GITHUB_REF="refs/heads/" + branch)
+                with self.assertRaisesRegex(ValueError, "Publishing requires"):
+                    bot.publish(REPORT)
+                bot.request.assert_not_called()
+
+    def test_personal_issue_and_discord(self):
+        bot.ENV.update(GITHUB_REPOSITORY="leftrightleft/GearUpBioBuzz", PUBLISH_REQUESTED="true")
+        sha = commit(PATH, "new")
+        self.assertTrue(self.prepare())
+        bot.publish(REPORT)
+        self.assertEqual(len(self.issues), 1)
+        self.assertTrue(self.issues[0]["title"].startswith("[Test]"))
+        self.assertEqual(len(self.discord), 1)
+        text = bot.preview_text(self.discord[0])
+        self.assertIn("[Test]", text)
+        self.assertIn("https://github.com/leftrightleft/GearUpBioBuzz/issues/11", text)
+        self.assertIn(bot.footer(), text)
+        self.assertNotIn("GearUp12499-org", text)
+        self.assertIn("Discord confirmed", Path("summary").read_text())
+        bot.ENV["GITHUB_RUN_ID"] = "6"
+        self.assertFalse(self.prepare())
+        commit(PATH, "updated")
+        self.assertTrue(self.prepare())
+        self.assertEqual(bot.ENV["BASE"], sha)
+        self.assertEqual(json.loads(Path("history.json").read_text())[0]["number"], 11)
+        self.assertEqual(len(self.discord), 1)
+
+    def test_personal_missing_webhook(self):
+        bot.ENV.update(GITHUB_REPOSITORY="leftrightleft/GearUpBioBuzz",
+                       PUBLISH_REQUESTED="true", DISCORD_WEBHOOK_URL="")
+        commit(PATH, "new")
+        self.assertTrue(self.prepare())
+        with self.assertRaisesRegex(ValueError, "DISCORD_WEBHOOK_URL"):
             bot.publish(REPORT)
-        bot.request.assert_not_called()
+        self.assertFalse(self.issues or self.discord)
 
     def test_no_change(self):
         self.assertFalse(self.prepare())
