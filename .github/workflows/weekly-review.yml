@@ -1,0 +1,87 @@
+name: Gear Up weekly review
+
+on:
+  schedule:
+    - cron: '15 18 * * 5'
+      timezone: America/Los_Angeles
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create a public review issue and post the full review to Discord
+        type: boolean
+        required: false
+        default: false
+
+permissions: {}
+concurrency:
+  group: gearup-weekly-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.repository == 'GearUp12499-org/GearUpBioBuzz' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' || vars.WEEKLY_REVIEW_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      changed: ${{ steps.context.outputs.changed }}
+      report: ${{ steps.codex.outputs.final-message }}
+      base: ${{ steps.context.outputs.base }}
+      day: ${{ steps.context.outputs.day }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the weekly diff and load earlier reviews
+        id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/gearup/review.py prepare
+      - name: Review the robot code
+        if: steps.context.outputs.changed == 'true'
+        id: codex
+        uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          prompt-file: .github/gearup/run-prompt.md
+          output-schema-file: .github/gearup/report.schema.json
+          permission-profile: ':read-only'
+          safety-strategy: drop-sudo
+      - name: Preview the issue and Discord message in the run summary
+        if: steps.context.outputs.changed == 'true'
+        env:
+          REPORT: ${{ steps.codex.outputs.final-message }}
+          BASE: ${{ steps.context.outputs.base }}
+          DAY: ${{ steps.context.outputs.day }}
+        run: python3 -I .github/gearup/review.py preview
+
+  publish:
+    needs: review
+    if: >-
+      success() && needs.review.outputs.changed == 'true' &&
+      ((github.event_name == 'schedule' && vars.WEEKLY_REVIEW_ENABLED == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Archive the review and send one message
+        env:
+          REPORT: ${{ needs.review.outputs.report }}
+          BASE: ${{ needs.review.outputs.base }}
+          DAY: ${{ needs.review.outputs.day }}
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python3 -I .github/gearup/review.py publish

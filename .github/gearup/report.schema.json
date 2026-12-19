@@ -1,0 +1,83 @@
+{
+  "type": "object",
+  "properties": {
+    "week": {
+      "type": "string"
+    },
+    "idea": {
+      "type": "string"
+    },
+    "practice": {
+      "type": "string"
+    },
+    "concept": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "prior_issue": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "New",
+              "Still open",
+              "Fixed in code",
+              "Returned",
+              "Needs testing"
+            ]
+          },
+          "test": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "path",
+          "evidence",
+          "suggestion",
+          "line",
+          "prior_issue",
+          "status",
+          "test",
+          "detail"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "week",
+    "idea",
+    "practice",
+    "concept",
+    "findings"
+  ],
+  "additionalProperties": false
+}
