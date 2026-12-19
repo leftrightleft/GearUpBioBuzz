@@ -83,6 +83,10 @@ def changes(base, head):
     return git("diff", "--name-only", "--no-renames", base, head, "--", *SCOPE)
 
 
+def force_requested():
+    return ENV.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and ENV.get("FORCE_REVIEW") == "true"
+
+
 def prepare():
     head = ENV["GITHUB_SHA"]
     fork = ENV["GITHUB_REPOSITORY"].lower() == FORK
@@ -103,13 +107,17 @@ def prepare():
         check(subprocess.run(["git", "merge-base", "--is-ancestor", base, head]).returncode == 0,
               "The previous review is outside this history. Inspect the branch before publishing.")
     changed = changes(base, head)
+    run_review = bool(changed) or force_requested()
     day = dt.datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
     with open(ENV["GITHUB_OUTPUT"], "a") as out:
-        print(f"day={day}\nbase={base}\nchanged={str(bool(changed)).lower()}", file=out)
-    if not changed:
+        print(f"day={day}\nbase={base}\nrun_review={str(run_review).lower()}", file=out)
+    if not run_review:
         summary("No net robot source or build changes. Skipped the review and issue.")
         return
-    context = dict(weekly_base=week, since_last_review=base, head=head,
+    if not changed:
+        summary("Forced review of current robot code. No net source or build changes.")
+    context = dict(mode="changes" if changed else "snapshot",
+                   weekly_base=week, since_last_review=base, head=head,
                    scope=SCOPE, changed_paths=changed.splitlines(), reviews=prior[:6])
     prompt = (HERE / "weekly-review.md").read_text()
     (HERE / "run-prompt.md").write_text(prompt + "\n\n## Read-only review context\n" +
@@ -184,6 +192,9 @@ def render(report, prior):
     if ENV["GITHUB_REPOSITORY"].lower() == FORK:
         title = "[Test] " + title
 
+    snapshot = force_requested() and not changes(base, sha)
+    if snapshot:
+        title += " (snapshot)"
     body = [report["week"]]
     areas = report["areas"]
     check(len({a["name"] for a in areas}) == len(areas), "Repeated area.")
@@ -206,7 +217,7 @@ def render(report, prior):
         body.append("💡 **Worth trying** · " + report["idea"])
 
     links = [f"[Reviewed commit]({root()}/commit/{sha})"]
-    if base != "4b825dc642cb6eb9a060e54bf8d69288fbee4904":
+    if not snapshot and base != "4b825dc642cb6eb9a060e54bf8d69288fbee4904":
         links.append(f"[Changes reviewed]({root()}/compare/{base}...{sha})")
     if prior:
         links.append(f'[Previous review]({root()}/issues/{prior[0]["number"]})')
@@ -222,7 +233,7 @@ def publish(report):
                    and ENV.get("PUBLISH_REQUESTED") == "true"
                    and ENV.get("GITHUB_REF") in ("refs/heads/master", "refs/heads/weekly-software-review"))
     check(repo == TEAM or manual_test, "Publishing requires an authorized repository and run.")
-    if not changes(ENV["BASE"], ENV["GITHUB_SHA"]):
+    if not force_requested() and not changes(ENV["BASE"], ENV["GITHUB_SHA"]):
         summary("No net changes. Nothing published.")
         return
     recent = history()

@@ -6,11 +6,19 @@ on:
       timezone: America/Los_Angeles
   workflow_dispatch:
     inputs:
+      force_review:
+        description: Force review even if no code changed
+        type: boolean
+        required: false
+        default: false
       publish:
         description: Create a GitHub issue (leave unchecked to preview only)
         type: boolean
         required: false
         default: false
+
+env:
+  FORCE_REVIEW: ${{ inputs.force_review }}
 
 permissions: {}
 concurrency:
@@ -34,7 +42,7 @@ jobs:
       contents: read
       issues: read
     outputs:
-      changed: ${{ steps.context.outputs.changed }}
+      run_review: ${{ steps.context.outputs.run_review }}
       report: ${{ steps.codex.outputs.final-message }}
       base: ${{ steps.context.outputs.base }}
       day: ${{ steps.context.outputs.day }}
@@ -53,7 +61,7 @@ jobs:
           PUBLISH_REQUESTED: ${{ inputs.publish }}
         run: python3 -I .github/gearup/review.py prepare
       - name: Review the robot code
-        if: steps.context.outputs.changed == 'true'
+        if: steps.context.outputs.run_review == 'true'
         id: codex
         uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
         with:
@@ -63,7 +71,7 @@ jobs:
           permission-profile: ':read-only'
           safety-strategy: drop-sudo
       - name: Preview the GitHub issue in the run summary
-        if: steps.context.outputs.changed == 'true'
+        if: steps.context.outputs.run_review == 'true'
         env:
           REPORT: ${{ steps.codex.outputs.final-message }}
           BASE: ${{ steps.context.outputs.base }}
@@ -73,7 +81,7 @@ jobs:
   publish:
     needs: review
     if: >-
-      success() && needs.review.outputs.changed == 'true' &&
+      success() && needs.review.outputs.run_review == 'true' &&
       ((github.repository == 'GearUp12499-org/GearUpBioBuzz' &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
         ((github.event_name == 'schedule' && vars.WEEKLY_REVIEW_ENABLED == 'true') ||

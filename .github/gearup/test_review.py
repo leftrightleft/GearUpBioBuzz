@@ -45,7 +45,7 @@ class Weekly(unittest.TestCase):
         stack.enter_context(patch.dict(bot.ENV, dict(
             GITHUB_REPOSITORY="GearUp12499-org/GearUpBioBuzz", GITHUB_RUN_ID="5",
             GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/master",
-            PUBLISH_REQUESTED="false",
+            PUBLISH_REQUESTED="false", FORCE_REVIEW="false",
             GITHUB_OUTPUT="out", GITHUB_STEP_SUMMARY="summary", GH_TOKEN="fake",
             REPORT=json.dumps(REPORT))))
         (work / "weekly-review.md").write_text((bot.HERE / "weekly-review.md").read_text())
@@ -72,7 +72,7 @@ class Weekly(unittest.TestCase):
         bot.prepare()
         vals = dict(line.split("=",1) for line in Path("out").read_text().splitlines())
         bot.ENV.update(BASE=vals["base"], DAY=vals["day"])
-        return vals["changed"] == "true"
+        return vals["run_review"] == "true"
 
     def test_personal_preview_without_issues(self):
         bot.ENV["GITHUB_REPOSITORY"] = "leftrightleft/GearUpBioBuzz"
@@ -126,6 +126,60 @@ class Weekly(unittest.TestCase):
         self.assertFalse(self.prepare())
         bot.publish(REPORT)
         self.assertFalse(self.issues or Path("run-prompt.md").exists())
+
+    def test_forced_preview_does_not_publish(self):
+        bot.ENV.update(GITHUB_REPOSITORY=bot.FORK, FORCE_REVIEW="true")
+        self.assertTrue(self.prepare())
+        context = json.loads(Path("run-prompt.md").read_text().splitlines()[-1])
+        self.assertEqual(context["mode"], "snapshot")
+        self.assertEqual(context["changed_paths"], [])
+        bot.main("preview")
+        preview = Path("summary").read_text()
+        self.assertIn("(snapshot)", preview)
+        self.assertNotIn("Changes reviewed", preview)
+        with self.assertRaisesRegex(ValueError, "Publishing requires"):
+            bot.publish(REPORT)
+        self.assertFalse(self.issues)
+
+    def test_force_with_previous_review_and_no_robot_changes(self):
+        bot.ENV.update(GITHUB_REPOSITORY=bot.FORK, PUBLISH_REQUESTED="true")
+        commit(PATH, "new")
+        self.assertTrue(self.prepare())
+        bot.publish(REPORT)
+        commit(".github/workflows/weekly-review.yml", "workflow update")
+        bot.ENV.update(GITHUB_RUN_ID="6", FORCE_REVIEW="true")
+        self.assertTrue(self.prepare())
+        follow = copy.deepcopy(REPORT)
+        follow["week"] = "Check turret timing at practice."
+        follow["areas"][0]["findings"][0].update(status="Still open", prior_issue=11)
+        bot.ENV["REPORT"] = json.dumps(follow)
+        bot.main("preview")
+        bot.main("publish")
+        bot.main("publish")
+        self.assertEqual(len(self.issues), 2)
+        issue = self.issues[0]
+        self.assertIn("(snapshot)", issue["title"])
+        self.assertIn("Earlier review #11", issue["body"])
+        self.assertNotIn("Changes reviewed", issue["body"])
+        bot.ENV.update(GITHUB_RUN_ID="7", FORCE_REVIEW="false")
+        self.assertFalse(self.prepare())
+
+    def test_schedule_ignores_force(self):
+        bot.ENV.update(GITHUB_EVENT_NAME="schedule", FORCE_REVIEW="true")
+        self.assertFalse(self.prepare())
+        bot.publish(REPORT)
+        self.assertFalse(self.issues or Path("run-prompt.md").exists())
+
+    def test_force_keeps_real_changes(self):
+        bot.ENV.update(GITHUB_REPOSITORY=bot.FORK, FORCE_REVIEW="true", PUBLISH_REQUESTED="true")
+        commit(PATH, "new")
+        self.assertTrue(self.prepare())
+        context = json.loads(Path("run-prompt.md").read_text().splitlines()[-1])
+        self.assertEqual(context["mode"], "changes")
+        self.assertEqual(context["changed_paths"], [PATH])
+        bot.publish(REPORT)
+        self.assertNotIn("(snapshot)", self.issues[0]["title"])
+        self.assertIn("Changes reviewed", self.issues[0]["body"])
 
     def test_docs_and_revert(self):
         commit("README.md", "readme")
