@@ -50,7 +50,7 @@ class Weekly(unittest.TestCase):
         (work / "weekly-review.md").write_text((bot.HERE / "weekly-review.md").read_text())
         stack.enter_context(patch.object(bot, "HERE", work))
         stack.enter_context(patch.object(bot, "request", side_effect=self.mock_request))
-        self.issues, self.discord, self.fail = [], [], False
+        self.issues, self.discord, self.reject_delivery = [], [], False
         bot.git("init", "-q")
         bot.git("config", "user.name", "Test")
         bot.git("config", "user.email", "test@example.invalid")
@@ -60,7 +60,7 @@ class Weekly(unittest.TestCase):
         if "discord.com/" in url:
             self.assertIsNone(token)
             self.assertIn("?wait=true&with_components=true", url)
-            if self.fail:
+            if self.reject_delivery:
                 raise HTTPError(url, 429, "test", None, None)
             self.discord.append(payload)
             return {"id": "1"}
@@ -233,20 +233,78 @@ class Weekly(unittest.TestCase):
     def test_rejected_retry(self):
         commit(PATH, "new")
         self.prepare()
-        self.fail = True
+        self.reject_delivery = True
         with self.assertRaises(RuntimeError):
             bot.publish(REPORT)
-        self.fail = False
+        self.reject_delivery = False
         bot.publish(REPORT)
         self.assertEqual(len(self.issues), 1)
         self.assertEqual(len(self.discord), 1)
 
-    def test_long_discord(self):
+    def test_overflow_moves_only_the_optional_note_to_github(self):
+        commit(PATH, "new")
+        self.prepare()
+        data = dict(REPORT, week="W" * 250, practice="P" * 175, idea="I" * 160, concept="C" * 190)
+        data["findings"] = [
+            dict(REPORT["findings"][0], key=f"item-{i}", title=f"Check {i} " + "T" * 38,
+                 evidence="E" * 185, suggestion=f"Set `x = {i}` " + "S" * 90,
+                 test=f"Verify {i} " + "K" * 105) for i in range(4)]
+        original = copy.deepcopy(data)
+        title, body, _ = bot.render(data, [])
+        full = bot.build_message(title, data, bot.MAX_ISSUE_NUMBER, [])
+        self.assertGreater(bot.units(bot.preview_text(full)), 4000)
+        preview = bot.discord_message(title, data, None)
+        bot.publish(data)
+        self.assertEqual(data, original)
+        self.assertEqual(len(self.discord), 1)
+        self.assertIn(data["concept"], self.issues[0]["body"])
+        self.assertIn(body, self.issues[0]["body"])
+        self.assertEqual(preview["components"][:-1], self.discord[0]["components"][:-1])
+        for payload in (preview, self.discord[0], bot.discord_message(title, data, bot.MAX_ISSUE_NUMBER)):
+            text = bot.preview_text(payload)
+            self.assertLessEqual(bot.units(text), 4000)
+            self.assertNotIn(data["concept"], text)
+            for k in ("week", "practice", "idea"):
+                self.assertIn(data[k], text)
+            self.assertEqual(text.count(PATH + "#L1"), 4)
+            for finding in data["findings"]:
+                for k in ("title", "evidence", "suggestion", "test"):
+                    self.assertIn(finding[k], text)
+            self.assertTrue(payload["components"][-1]["content"].endswith(bot.footer()))
+        self.assertIn("/issues/11", bot.preview_text(self.discord[0]))
+
+    def test_compact_locations_preserve_actions_and_checks(self):
+        commit(PATH, "new")
+        self.prepare()
+        items = [dict(REPORT["findings"][0], key=f"item-{i}", evidence="E" * 575,
+                      test=f"Check {i} with a full load.") for i in range(4)]
+        bot.publish(dict(REPORT, findings=items))
+        text = bot.preview_text(self.discord[0])
+        self.assertLessEqual(bot.units(text), 4000)
+        self.assertEqual(text.count("Turret.kt · L1"), 4)
+        self.assertNotIn("/blob/", text)
+        self.assertEqual(self.issues[0]["body"].count(PATH + "#L1"), 4)
+        for item in items:
+            for k in ("evidence", "suggestion", "test"):
+                self.assertIn(item[k], text)
+
+    def test_long_evidence_keeps_whole_test(self):
         commit(PATH, "new")
         self.prepare()
         data = copy.deepcopy(REPORT)
         data["findings"][0].update(test="😀" * 1100, evidence="😀" * 1100)
-        with self.assertRaises(ValueError):
+        bot.publish(data)
+        text = bot.preview_text(self.discord[0])
+        self.assertLessEqual(bot.units(text), 4000)
+        self.assertIn("😀" * 1100, text)
+        self.assertEqual(self.issues[0]["body"].count("😀"), 2200)
+
+    def test_oversized_actions_fail_before_creating_issue(self):
+        commit(PATH, "new")
+        self.prepare()
+        data = copy.deepcopy(REPORT)
+        data["findings"][0].update(test="😀" * 1100, suggestion="😀" * 1100)
+        with self.assertRaisesRegex(ValueError, "Required review content"):
             bot.publish(data)
         self.assertFalse(self.discord or self.issues)
 

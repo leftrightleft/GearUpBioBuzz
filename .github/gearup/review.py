@@ -19,6 +19,8 @@ SCOPE = [":(glob)TeamCode/**/*.java", ":(glob)TeamCode/**/*.kt",
          "build.common.gradle", "build.dependencies.gradle", "settings.gradle"]
 MARK = re.compile(r"^<!-- gearup-weekly:v1 run=(\d+) head=([0-9a-f]{40}) delivery=(pending|sent|rejected) -->\n")
 SCHEMA = json.loads((HERE / "report.schema.json").read_text())
+DISCORD_LIMIT = 4000
+MAX_ISSUE_NUMBER = 10**20 - 1
 
 
 def check(ok, message):
@@ -191,7 +193,7 @@ def render(report, prior):
     issue = "\n\n".join(body)
     check(len(issue) < 12000, "Review too long to use as memory.")
     # Budget for the archive URL before writing anything to GitHub.
-    discord_message(title, report, 99999999999999999999)
+    discord_message(title, report, None)
     return title, issue, report
 
 
@@ -208,7 +210,24 @@ def card(content, color):
 
 
 def discord_message(title, report, number):
-    content = f'**{title}**\n{report["week"]}'
+    # Size all variants against the same long issue link, even in the preview.
+    # Never trim a fix, test, inline code or the controls to meet the budget.
+    optional = ["concept", "idea", "practice"]
+    if report["findings"]:
+        optional.extend(["links", "week", "evidence"])
+    for count in range(len(optional) + 1):
+        omitted = optional[:count]
+        candidate = build_message(title, report, MAX_ISSUE_NUMBER, omitted)
+        if units(preview_text(candidate)) <= DISCORD_LIMIT:
+            return build_message(title, report, number, omitted)
+    raise ValueError("Required review content exceeds one Discord post. "
+                     "Shorten the summary, fixes or tests before publishing.")
+
+
+def build_message(title, report, number, omitted):
+    content = f'**{title}**'
+    if "week" not in omitted:
+        content += "\n" + report["week"]
     blocks = [text_block(content)]
     for f in report["findings"]:
         source = f'{root()}/blob/{ENV["GITHUB_SHA"]}/{f["path"]}#L{f["line"]}'
@@ -217,13 +236,17 @@ def discord_message(title, report, number):
         color = {"Fixed in code": 0x43B581, "Needs testing": 0xF4B544,
                  "Returned": 0xEF6D71, "Still open": 0xF4B544}.get(status, 0x8194FF)
         action = "Changed" if status == "Fixed in code" else "Try"
-        desc = (f'[{filename} · L{f["line"]}]({source})  ·  {status}\n'
-                f'{f["evidence"]}\n\n**{action}** · {f["suggestion"]}\n'
-                f'**Check** · {f["test"]}')
+        location = f'{filename} · L{f["line"]}'
+        if "links" not in omitted:
+            location = f'[{location}]({source})'
+        desc = f'{location}  ·  {status}\n'
+        if "evidence" not in omitted:
+            desc += f'{f["evidence"]}\n\n'
+        desc += f'**{action}** · {f["suggestion"]}\n**Check** · {f["test"]}'
         blocks.append(card(f'**{f["title"]}**\n{desc}', color))
     sections = [f"**{label}** · {report[key]}" for key, label in
                 [("practice", "At practice"), ("idea", "One idea"), ("concept", "Why it works")]
-                if report[key].strip()]
+                if key not in omitted and report[key].strip()]
     if sections:
         blocks.append(card("\n\n".join(sections), 0x4CBDA8))
     link = (f"[Read the full write-up in GitHub issue #{number}]({root()}/issues/{number})"
@@ -233,7 +256,6 @@ def discord_message(title, report, number):
     blocks.append(text_block(link + "\n" + footer()))
     payload = {"username": "Gear Up Software Review", "flags": 1 << 15,
                "components": blocks, "allowed_mentions": {"parse": []}}
-    check(units(preview_text(payload)) <= 4000, "Shorten the review to fit one Discord message.")
     return payload
 
 
