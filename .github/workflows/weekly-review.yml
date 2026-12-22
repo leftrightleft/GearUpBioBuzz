@@ -83,8 +83,12 @@ jobs:
           else
             base=$week
           fi
-          files=$(git diff --name-only --no-renames "$base" HEAD -- ':(glob)TeamCode/**/*.java' ':(glob)TeamCode/**/*.kt' \
-            TeamCode/build.gradle TeamCode/build.gradle.kts build.gradle build.common.gradle build.dependencies.gradle settings.gradle)
+          changed_robot_paths() {
+            git diff --name-only --no-renames "$1" HEAD -- ':(glob)TeamCode/**/*.java' ':(glob)TeamCode/**/*.kt' \
+              TeamCode/build.gradle TeamCode/build.gradle.kts build.gradle build.common.gradle build.dependencies.gradle settings.gradle
+          }
+          # Only unreviewed changes trigger a post. The rolling week sets the review priorities.
+          files=$(changed_robot_paths "$base")
           if [[ -z "$files" && "$FORCE" != true ]]; then
             echo "No robot code or build changes. Skipping review." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -92,10 +96,12 @@ jobs:
           mode=changes
           if [[ -z "$files" ]]; then mode=snapshot; fi
 
-          # The prompt is the tracked Markdown file. Only its data is temporary.
-          jq --arg mode "$mode" --arg base "$base" --arg week "$week" --arg files "$files" \
+          weekly_files=$(changed_robot_paths "$week")
+          jq --arg mode "$mode" --arg base "$base" --arg week "$week" \
+            --arg files "$files" --arg weekly "$weekly_files" \
             '{mode: $mode, base: $base, week: $week, head: env.GITHUB_SHA, repo: env.REPO_URL,
-              changed_paths: ($files | split("\n")), reviews: .}' "$reviews" > .github/gearup/context.json
+              weekly_paths: ($weekly | split("\n")), changed_paths: ($files | split("\n")),
+              reviews: .}' "$reviews" > .github/gearup/context.json
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "previous=$(jq -r '.[0].number // empty' "$reviews")" >> "$GITHUB_OUTPUT"
 
@@ -124,9 +130,14 @@ jobs:
             echo "The review is empty." >&2
             exit 1
           fi
-          # Allow source URLs at this commit. Reject old links and accidental secrets.
+          # Accept source links at HEAD and commit links verified against this branch.
           remaining=${REPORT//"$REPO_URL/blob/$GITHUB_SHA/"/}
-          if grep -Eiq '@|<!--|gh[pousr]_|sk-[a-z0-9_-]{20,}|<script|!\[|https?://|www\.|<img|<a |javascript:|data:text|REPO/blob/SHA' <<< "$remaining"; then
+          while [[ $remaining =~ \]\("$REPO_URL/commit/"([0-9a-f]{40})\) ]]; do
+            commit=${BASH_REMATCH[1]}
+            git merge-base --is-ancestor "$commit" "$GITHUB_SHA" || { echo "Unverified commit link." >&2; exit 1; }
+            remaining=${remaining//"${BASH_REMATCH[0]}"/}
+          done
+          if grep -Eiq '@|<!--|gh[pousr]_|sk-[a-z0-9_-]{20,}|<script|!\[|https?://|www\.|<img|<a |javascript:|data:text|REPO/blob/SHA|REPO/commit/FULL' <<< "$remaining"; then
             echo "Unexpected mention, link, markup or possible secret." >&2
             exit 1
           fi
@@ -165,7 +176,10 @@ jobs:
             compact=$(sed '/^<details>$/,/^<\/details>$/d' <<< "$REPORT")
             if (( $(printf %s "$compact" | wc -c) > issue_bytes )); then
               # Keep whole priority rows if the visible text alone is still too long.
-              compact=$(LC_ALL=C awk -v max="$issue_bytes" '!/^\|/ || (bytes += length($0) + 1) > max {exit} {print}' <<< "$REPORT")
+              compact=$(LC_ALL=C awk -v max="$issue_bytes" '
+                !bytes && !/^\|/ {next}
+                !/^\|/ || (bytes += length($0) + 1) > max {exit}
+                {print}' <<< "$REPORT")
             fi
             REPORT="$compact"$'\n\n'"Condensed for GitHub. [Read the full review in the run summary]($REPO_URL/actions/runs/$GITHUB_RUN_ID)."
           fi
