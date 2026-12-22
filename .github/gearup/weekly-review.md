@@ -19,9 +19,9 @@ Write the GitHub issue body in Markdown for our high school FTC BIOBUZZ team. So
 
 ## Keep the review easy to skim
 
-- When there are findings, start directly with the priority table. Skip any opening sentence. Sort by match impact, bold the High label in the table and put Fixed last.
+- When there are findings, start directly with the priority table. Skip any opening sentence. Sort by match impact and put Fixed last. Use `🔴 **High**`, `🟡 Medium`, `Low` or `🟢 Fixed` in the Priority column. Only use these dots in that column.
 - Aim for 50 visible words per finding, excluding links and collapsed explanations. Use 30,000 characters of Markdown, including links and dropdowns, as a soft target for the full report. Trim optional extras, examples and repetition first. Keep all supported high-priority findings and their tests.
-- Group open findings by subsystem, highest priority area first. Use at most one emoji per subsystem heading (such as `## 🧭 Auto` or `## 🎮 TeleOp`). Keep everything else emoji-free, even when earlier reviews used icons.
+- Group open findings by subsystem, highest priority area first. Use at most one emoji per subsystem heading (such as `## 🧭 Auto` or `## 🎮 TeleOp`). Outside the Priority column and subsystem headings, keep the review emoji-free.
 - Name what the driver would notice. Mark each New, Still open, Returned or Needs testing. Keep the trigger, smallest useful fix and **How to test** visible. Give one action and an observable pass condition in plain text. Never use task lists or checkboxes anywhere in the review.
 - Verify the source line at HEAD. Use the context's repo URL, full head SHA, repo-relative path and actual #L line number in place of all example values. Only use those source links and plain #N references. Never include secrets, mentions, images or external links.
 - Give each open finding one collapsed `<details>` block titled **Why does this happen?** as shown below. Walk through a concrete input or loop using the real code, explain what the robot could do and why the fix works. End with one takeaway students can reuse. Stay under 100 words per block. When useful, show the original and proposed code in up to six lines total. Label suggestions clearly. Keep code blocks inside the dropdown.
@@ -32,8 +32,8 @@ Write the GitHub issue body in Markdown for our high school FTC BIOBUZZ team. So
 
 | Priority | Area | What to watch |
 | --- | --- | --- |
-| Medium | TeleOp | Holding A can toggle the intake repeatedly |
-| Fixed | Auto | Parking now uses the selected side |
+| 🟡 Medium | TeleOp | Holding A can toggle the intake repeatedly |
+| 🟢 Fixed | Auto | Parking now uses the selected side |
 
 ## 🎮 TeleOp
 
