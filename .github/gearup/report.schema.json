@@ -68,6 +68,20 @@
                 },
                 "detail": {
                   "type": "string"
+                },
+                "priority": {
+                  "type": "string",
+                  "enum": [
+                    "High",
+                    "Medium",
+                    "Low"
+                  ]
+                },
+                "snippet": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -80,7 +94,9 @@
                 "prior_issue",
                 "status",
                 "test",
-                "detail"
+                "detail",
+                "priority",
+                "snippet"
               ],
               "additionalProperties": false
             }
@@ -95,7 +111,23 @@
       }
     },
     "practice": {
-      "type": "string"
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "measure": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "measure",
+          "target"
+        ],
+        "additionalProperties": false
+      }
     },
     "idea": {
       "type": "string"

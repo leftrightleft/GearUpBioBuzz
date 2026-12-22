@@ -12,6 +12,7 @@ import review as bot
 
 PATH = "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/subsystems/Turret.kt"
 FINDING = dict(
+    priority="Medium", snippet=[],
     key="turret-derivative", title="Save the previous error", path=PATH, line=1,
     evidence="The previous error stays at zero.", suggestion="Update it once per loop.",
     detail="The numerator remains equal to the full error on every loop.",
@@ -19,7 +20,7 @@ FINDING = dict(
 REPORT = dict(
     week="You changed turret timing. Check the derivative before tuning the gains again.",
     idea="Try one shared position calculation for aiming and shooter speed.",
-    practice="Compare the same target at two loop intervals.",
+    practice=[dict(measure="Loop intervals", target="10 ms and 20 ms")],
     areas=[dict(name="Shooter & turret", change="The tuning controls now run in the driver loop.",
                 findings=[FINDING])])
 
@@ -249,7 +250,7 @@ class Weekly(unittest.TestCase):
     def test_empty_result(self):
         commit(PATH, "new")
         self.prepare()
-        bot.publish({k: [] if k == "areas" else "" for k in REPORT})
+        bot.publish({k: [] if k in ("areas", "practice") else "" for k in REPORT})
         self.assertFalse(self.issues)
 
     def test_bad_line_reference_and_mention(self):
@@ -268,7 +269,7 @@ class Weekly(unittest.TestCase):
         data = copy.deepcopy(REPORT)
         area = data["areas"][0]
         first = area["findings"][0]
-        auto = dict(first, key="mirror", title="Mirror the route", detail="",
+        auto = dict(first, priority="High", key="mirror", title="Mirror the route", detail="",
                     evidence="Both sides turn left.", suggestion="Flip the heading.",
                     test="Check for opposite turns on blue and red.")
         data["areas"] = [dict(name="Auto", change="Parking is selectable.", findings=[auto]),
@@ -285,25 +286,58 @@ class Weekly(unittest.TestCase):
         self.assertNotIn("## 📷 Vision", body)
         self.assertEqual(body.count("## 🧭 Auto"), 1)
         self.assertEqual(body.count("- [ ] **Check**"), 2)
-        self.assertEqual(body.count("<details>"), 1)
+        self.assertEqual(body.count("<details>"), 2)
         self.assertIn(f"/blob/{sha}/{PATH}#L1", body)
         self.assertIn("<!-- Key `turret-derivative` -->", body)
-        order = [data["week"], "## 🧭 Auto", "### Mirror the route", "## 🎮 TeleOp",
-                 "The trigger now slows the drive.", "## 🎯 Shooter & turret", first["title"],
-                 first["evidence"], first["suggestion"], first["test"], "<details>", first["detail"],
-                 "</details>", "## 🧪 At practice", "- [ ] " + data["practice"], data["idea"], bot.footer()]
+        order = [data["week"], "| Priority |", "| 🔴 High | Auto |", "| 🟡 Medium | Shooter & turret |",
+                 "## 🧭 Auto", "### 🔴 High · Mirror the route", "## 🎯 Shooter & turret",
+                 "### 🟡 Medium · " + first["title"], first["evidence"], first["suggestion"],
+                 first["test"], "<details>", first["detail"], "</details>", "## 🎮 TeleOp",
+                 "The trigger now slows the drive.", "## 🧪 Practice challenge",
+                 "| Loop intervals | 10 ms and 20 ms |", data["idea"], "How to stop reviews", bot.footer()]
         positions = [body.index(label) for label in order]
         self.assertEqual(positions, sorted(positions))
+
+    def test_priority_wins_over_input_order_and_fixed_is_separate(self):
+        commit(PATH, "new")
+        self.prepare()
+        low = dict(FINDING, key="slow", priority="Low", title="A | B", detail="")
+        high = dict(FINDING, key="skip", priority="High", snippet=["if (tip || timeout) {", "    nextState()", "}"])
+        fixed = dict(FINDING, key="done", status="Fixed in code", prior_issue=9, priority="High")
+        areas = [dict(name="TeleOp", change="", findings=[low, fixed]),
+                 dict(name="Auto", change="", findings=[high])]
+        _, body = bot.render(dict(REPORT, areas=areas), [dict(number=9, body="Key `done`")])
+        self.assertLess(body.index("🔴 High"), body.index("🔵 Low"))
+        self.assertLess(body.index("🔵 Low"), body.index("🟢 Fixed"))
+        self.assertLess(body.index("## 🧭 Auto"), body.index("## 🎮 TeleOp"))
+        self.assertIn(r"| 🔵 Low | TeleOp | A \| B |", body)
+        self.assertIn("```kotlin\nif (tip || timeout) {\n    nextState()\n}\n```", body)
+        before, after = body.split("## 🎉 Fixed since the last review")
+        self.assertNotIn("Key `done`", before)
+        self.assertIn("Key `done`", after)
+        self.assertIn("Earlier review #9", after)
+        self.assertEqual(body.count("- [ ] **Check**"), 3)
+
+    def test_reject_unsafe_formatting(self):
+        commit(PATH, "new")
+        self.prepare()
+        for fields in [dict(priority="Critical"), dict(snippet=["```"]), dict(snippet=["a"]*7),
+                       dict(snippet=["@everyone"]), dict(snippet=["a" * 121])]:
+            bad = copy.deepcopy(REPORT)
+            bad["areas"][0]["findings"][0].update(fields)
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                bot.publish(bad)
+        self.assertFalse(self.issues)
 
     def test_no_defects(self):
         commit(PATH, "new")
         self.prepare()
         bot.publish(dict(REPORT, areas=[dict(name="Auto", change="You added parking.", findings=[])],
-                         idea="", practice=""))
+                         idea="", practice=[]))
         body = self.issues[0]["body"]
         self.assertIn("## 🧭 Auto", body)
         self.assertIn("You added parking.", body)
-        for unused in ("### ", "- [ ]", "<details>", "At practice", "Worth trying"):
+        for unused in ("### ", "- [ ]", "A closer look", "Practice challenge", "Worth trying", "| Priority |"):
             self.assertNotIn(unused, body)
 
     def test_all_area_names_render(self):
@@ -339,8 +373,8 @@ class Weekly(unittest.TestCase):
         body = self.issues[0]["body"]
         self.assertIn("[Previous review]", body)
         self.assertIn("Earlier review #7", body)
-        self.assertIn("**What changed**", body)
-        self.assertNotIn("**Try this**", body)
+        self.assertIn("## 🎉 Fixed since the last review", body)
+        self.assertNotIn("**Suggested fix**", body)
 
     def test_complete_issue_with_long_details(self):
         commit(PATH, "new")
@@ -353,7 +387,7 @@ class Weekly(unittest.TestCase):
         self.assertGreater(len(body), 4000)
         for finding in items:
             self.assertIn(finding["detail"], body)
-        self.assertTrue(body.endswith(bot.footer()))
+        self.assertTrue(body.endswith(bot.footer() + "\n\n</details>"))
 
 
 if __name__ == "__main__":

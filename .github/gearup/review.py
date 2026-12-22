@@ -156,7 +156,26 @@ def footer():
             f"**Stop this run** · Open [this run]({run}) → **Cancel workflow** if still running.")
 
 
-def finding_blocks(f, prior, sha):
+PRIORITIES = {"High": "🔴", "Medium": "🟡", "Low": "🔵"}
+FIXED = "Fixed in code"
+
+
+def cell(text):
+    # An inline operator such as || must not create extra table columns.
+    return text.replace("|", r"\|")
+
+
+def rank(f):
+    return len(PRIORITIES) if f["status"] == FIXED else list(PRIORITIES).index(f["priority"])
+
+
+def label(f):
+    if f["status"] == FIXED:
+        return "🟢 Fixed"
+    return f'{PRIORITIES[f["priority"]]} {f["priority"]}'
+
+
+def finding_blocks(f, prior, sha, area):
     key, path, line, n = f["key"], f["path"], f["line"], f["prior_issue"]
     check(re.fullmatch(r"[a-z0-9-]{2,60}", key), "Invalid key.")
     check(re.fullmatch(r"(?:TeamCode/[A-Za-z0-9_./-]+\.(?:java|kt|gradle|kts)|[a-z.]+\.gradle)", path)
@@ -170,10 +189,17 @@ def finding_blocks(f, prior, sha):
           (prev and n == prev["number"] and f["status"] != "New"), "Invalid prior finding link.")
     if n:
         anchor += f" · [Earlier review #{n}]({root()}/issues/{n})"
-    action = "What changed" if f["status"] == "Fixed in code" else "Try this"
-    blocks = [f'### {f["title"]}', f'**{f["status"]}** · {anchor}',
-              f["evidence"], f'**{action}** · {f["suggestion"]}',
-              f'- [ ] **Check** · {f["test"]}']
+    check(len(f["snippet"]) <= 6 and all(len(line) <= 120 for line in f["snippet"]),
+          "Keep code examples to six short lines.")
+    if f["status"] == FIXED:
+        blocks = [f'### {area} · {f["title"]}', anchor, f["suggestion"]]
+    else:
+        blocks = [f'### {label(f)} · {f["title"]}', f'**{f["status"]}** · {anchor}',
+                  f["evidence"], f'**Suggested fix** · {f["suggestion"]}']
+        if f["snippet"]:
+            language = {".kt": "kotlin", ".kts": "kotlin", ".java": "java"}.get(Path(path).suffix, "")
+            blocks.append(f"Illustrative example\n\n```{language}\n" + "\n".join(f["snippet"]) + "\n```")
+    blocks.append(f'- [ ] **Check** · {f["test"]}')
     if f["detail"].strip():
         blocks.append(f'<details>\n<summary>A closer look</summary>\n\n{f["detail"]}\n\n</details>')
     # Retain the stable key for follow-ups without showing bookkeeping to students.
@@ -198,21 +224,45 @@ def render(report, prior):
     body = [report["week"]]
     areas = report["areas"]
     check(len({a["name"] for a in areas}) == len(areas), "Repeated area.")
-    keys = [f["key"] for a in areas for f in a["findings"]]
+    rows = [(a["name"], f) for a in areas for f in a["findings"]]
+    keys = [f["key"] for _, f in rows]
     check(len(keys) <= 4, "More than four findings across the review.")
     check(len(keys) == len(set(keys)), "Repeated finding key.")
-    for area in areas:
-        if not area["change"].strip() and not area["findings"]:
-            continue
-        name = area["name"]
-        body.append(f"## {ICONS[name]} {name}")
-        if area["change"].strip():
-            body.append(area["change"])
-        for finding in area["findings"]:
-            body.extend(finding_blocks(finding, prior, sha))
+    # A single sorted list drives the summary and the grouped sections.
+    rows.sort(key=lambda row: rank(row[1]))
+    if rows:
+        table = ["| Priority | Area | What to watch |", "| --- | --- | --- |"]
+        table += [f'| {label(f)} | {name} | {cell(f["title"])} |' for name, f in rows]
+        body.append("\n".join(table))
 
-    if report["practice"].strip():
-        body += ["## 🧪 At practice", "- [ ] " + report["practice"]]
+    groups = {}
+    fixed = []
+    for name, finding in rows:
+        if finding["status"] == FIXED:
+            fixed.append((name, finding))
+        else:
+            groups.setdefault(name, []).append(finding)
+    for name, findings in groups.items():
+        body.append(f"## {ICONS[name]} {name}")
+        for finding in findings:
+            body.extend(finding_blocks(finding, prior, sha, name))
+    for area in areas:
+        if not area["findings"] and area["change"].strip():
+            name = area["name"]
+            body.extend([f"## {ICONS[name]} {name}", area["change"]])
+
+    if fixed:
+        body.append("## 🎉 Fixed since the last review")
+        for name, finding in fixed:
+            body.extend(finding_blocks(finding, prior, sha, name))
+
+    if report["practice"]:
+        check(len(report["practice"]) <= 4, "Keep practice to four rows.")
+        table = ["| Test | Target |", "| --- | --- |"]
+        for item in report["practice"]:
+            check(item["measure"].strip() and item["target"].strip(), "Incomplete practice check.")
+            table.append(f'| {cell(item["measure"])} | {cell(item["target"])} |')
+        body += ["## 🧪 Practice challenge", "\n".join(table)]
     if report["idea"].strip():
         body.append("💡 **Worth trying** · " + report["idea"])
 
@@ -221,7 +271,8 @@ def render(report, prior):
         links.append(f"[Changes reviewed]({root()}/compare/{base}...{sha})")
     if prior:
         links.append(f'[Previous review]({root()}/issues/{prior[0]["number"]})')
-    body += ["---", " · ".join(links), "Static review. Verify behavior on the robot.", footer()]
+    body += ["---", " · ".join(links), "Static review. Verify behavior on the robot.",
+             "<details>\n<summary>How to stop reviews</summary>\n\n" + footer() + "\n\n</details>"]
     issue = "\n\n".join(body)
     check(len(issue) < 12000, "Review too long to use as memory.")
     return title, issue
