@@ -141,6 +141,8 @@ jobs:
             echo "Unexpected mention, link, markup or possible secret." >&2
             exit 1
           fi
+          # Generate only local jump targets after checking the model's untrusted Markdown.
+          REPORT=$(python3 -I .github/gearup/link_findings.py <<< "$REPORT")
           title="Gear Up 12499 | Software review · $(TZ=America/Los_Angeles date +%F)"
           if [[ "$GITHUB_REPOSITORY" == leftrightleft/* ]]; then title="[Test] $title"; fi
           if [[ "$MODE" == snapshot ]]; then title="$title (snapshot)"; fi
@@ -175,10 +177,12 @@ jobs:
           if (( $(printf %s "$REPORT" | wc -c) > issue_bytes )); then
             compact=$(sed '/^<details>$/,/^<\/details>$/d' <<< "$REPORT")
             if (( $(printf %s "$compact" | wc -c) > issue_bytes )); then
-              # Keep whole priority rows if the visible text alone is still too long.
-              compact=$(LC_ALL=C awk -v max="$issue_bytes" '
+              # Table-only issues need to jump to the full findings in the run summary.
+              compact=$(LC_ALL=C awk -v max="$issue_bytes" -v run="$REPO_URL/actions/runs/$GITHUB_RUN_ID" '
                 !bytes && !/^\|/ {next}
-                !/^\|/ || (bytes += length($0) + 1) > max {exit}
+                !/^\|/ {exit}
+                {sub(/\]\(#user-content-gearup-finding-/, "](" run "#user-content-gearup-finding-")}
+                (bytes += length($0) + 1) > max {exit}
                 {print}' <<< "$REPORT")
             fi
             REPORT="$compact"$'\n\n'"Condensed for GitHub. [Read the full review in the run summary]($REPO_URL/actions/runs/$GITHUB_RUN_ID)."

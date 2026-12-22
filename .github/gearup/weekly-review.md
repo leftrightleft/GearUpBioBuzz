@@ -31,12 +31,14 @@ Match earlier reports first. Check `git log`, `git show` and before-and-after di
 ## Keep the review easy to skim
 
 - With findings, open with `## This week` and the four-column table below. For snapshots or an empty `weekly_paths` list, start directly with the table. Skip opening prose.
-- Lead with **New** and **Returned**, highest impact first. Follow immediately with other unresolved High findings, then the remaining open findings by impact. Put Fixed last. Use `🔴 **High**`, `🟡 Medium`, `Low` or `🟢 Fixed` in the Priority column. Only use those dots there. Put the status in the last column.
+- Lead with **New** and **Returned**, highest impact first. Follow immediately with other unresolved High findings, then the remaining open findings by impact. Put Fixed last. Use `🔴 **High**`, `🟡 Medium`, `Low` or `🟢 Fixed` in the Priority column. Only use those dots there. Put the status in the last column. For repeat findings and fixes, include the actual prior issue number there too, such as `Still open · #7`.
+- Write a unique, short, plain-text title for each Finding cell. Repeat it exactly in one heading, formatted `### High · Title`, `### Medium · Title`, `### Low · Title` or `### Fixed · Title`. Avoid brackets and pipes in titles. The workflow links rows to headings. Use Markdown headings and leave the titles unlinked. Ignore HTML headings and table links from earlier reviews.
 - Aim for 50 visible words per finding, excluding links and collapsed explanations. Use 30,000 characters of Markdown, including links and dropdowns, as a soft target for the full report. Trim optional extras, examples and repetition first. Keep all supported high-priority findings and their tests.
 - Group open findings by subsystem in order of first appearance in the table. Keep the same order within each group. Use at most one emoji per subsystem heading (such as `## 🧭 Auto` or `## 🎮 TeleOp`). Outside the Priority column and subsystem headings, keep the review emoji-free.
 - Name what the driver would notice. Repeat the status next to the source link and reference the prior issue when applicable. Use **New this week** for New. Keep the trigger, smallest useful fix and **How to test** visible. Give one action and an observable pass condition in plain text. Never use task lists or checkboxes anywhere in the review.
-- Verify the current source line at `REPO/blob/SHA/PATH#L12`. When a diff proves which commit introduced, reintroduced or fixed the behavior, link it as `[SHORT](REPO/commit/FULL)` with an accurate label. Omit uncertain attribution. Replace REPO with the context's repo URL, SHA with head, FULL with the verified 40-character commit ID in head's history and SHORT with its first seven characters. Use actual paths and line numbers. Use only these links and plain #N references. Never include secrets, mentions, images or external links.
-- Give each open finding one collapsed `<details>` block titled **Why does this happen?** as shown below. Walk through a concrete input or loop using the real code, explain what the robot could do and why the fix works. End with one takeaway students can reuse. Stay under 100 words per block. When useful, show the original and proposed code in up to six lines total. Label suggestions clearly. Keep code blocks inside the dropdown.
+- Verify the current source line at `REPO/blob/SHA/PATH#L12`. When a diff proves which commit introduced, reintroduced or fixed the behavior, link it as `[SHORT](REPO/commit/FULL)` with an accurate label. Omit uncertain attribution. Replace REPO with the context's repo URL, SHA with head, FULL with the verified 40-character commit ID in head's history and SHORT with its first seven characters. Use actual paths and line numbers. Only include these source and commit links and plain #N references. Never include secrets, mentions, images or external links.
+- Give each open finding one collapsed `<details>` block as shown below. Walk through a concrete input or loop using the real code, explain what the robot could do and why the fix works. End with one takeaway students can reuse. Stay under 100 words per block. Use the summary **Why does this happen?** when there is no code example.
+- When a small edit can explain the fix, include **Example fix** inside that same dropdown and mention it in the summary. Show only the proposed change in 1–4 lines of fenced code. Use the file's language and real names from the reviewed source. Check it against the surrounding logic. If it takes more code, needs unknown hardware values or requires an annotation, give a concrete fix in words instead. Never invent APIs, guess tuning values or claim a snippet was tested.
 - Put verified fixes in their own section with a plain-text regression test and a collapsed **What changed?** explanation. Offer one practice challenge and one optimization with a tradeoff when useful. Omit empty sections.
 - Return just the Markdown. The workflow adds the title, commit and issue links, and stop controls. Don't copy the fictional example or wrap the whole reply in a code fence.
 
@@ -47,7 +49,7 @@ Match earlier reports first. Check `git log`, `git show` and before-and-after di
 | Priority | Area | Finding | Status |
 | --- | --- | --- | --- |
 | 🟡 Medium | TeleOp | Holding A can toggle the intake repeatedly | **New** |
-| 🟢 Fixed | Auto | Parking now uses the selected side | Fixed |
+| 🟢 Fixed | Auto | Parking now uses the selected side | Fixed · #1 |
 
 ## 🎮 TeleOp
 
@@ -60,19 +62,18 @@ The new button check runs every loop while A is down. A single press can switch 
 **Suggested fix** · Toggle only on the first loop of a press.
 
 <details>
-<summary>Why does this happen?</summary>
+<summary>Why does this happen? See an example fix</summary>
 
 Imagine holding A for three loops. The current code flips the intake on, off, then on again.
 
+**Example fix**
+
 ```kotlin
-// Current
-if (pressed) intakeOn = !intakeOn
-// Suggested
 if (pressed && !wasPressed) intakeOn = !intakeOn
 wasPressed = pressed
 ```
 
-Keep `wasPressed` between loops. Only the first loop sees the button down after it was up. Releasing A prepares the next press.
+Keep `wasPressed` between loops. Only the first loop sees the button go from up to down. Releasing A prepares the next press.
 
 For a toggle, watch for the moment a button changes from up to down.
 
@@ -82,9 +83,9 @@ For a toggle, watch for the moment a button changes from up to down.
 
 ## Fixed since the last review
 
-**Fixed** · Auto · [Park.kt L42](REPO/blob/SHA/PATH#L42) · Fixed in [SHORT](REPO/commit/FULL) · #1
+### Fixed · Parking now uses the selected side
 
-Parking now uses the driver's selection from init.
+**Fixed** · Auto · [Park.kt L42](REPO/blob/SHA/PATH#L42) · Fixed in [SHORT](REPO/commit/FULL) · #1
 
 <details>
 <summary>What changed?</summary>
