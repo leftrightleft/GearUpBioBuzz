@@ -1,7 +1,10 @@
 repositories {
     mavenCentral()
+    maven { url = 'https://maven.brott.dev/' }
     google() // Needed for androidx
 }
+
+
 
 dependencies {
     implementation 'org.firstinspires.ftc:Inspection:12.0.0'
@@ -14,6 +17,7 @@ dependencies {
     implementation 'org.firstinspires.ftc:Vision:12.0.0'
     implementation 'androidx.appcompat:appcompat:1.2.0'
 
+    implementation 'com.acmerobotics.dashboard:dashboard:0.6.0'
     implementation 'org.ejml:ejml-all:0.43'
 }
 

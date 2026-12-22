@@ -23,7 +23,7 @@ class TurretTest: LinearOpMode() {
         hw = GerthaHardwareMap(hardwareMap)
         val poseSet = PoseSet(true)
         val robotState = RobotState(hw, poseSet = poseSet)
-        val turretImplPID = TurretImplPID(hw)
+        val turretImplPID = TurretImplPID(hw, robotState)
         val shooterImpl = ShooterImpl(hw)
         val gamepadState = GamepadState(gamepad1, gamepad2)
 

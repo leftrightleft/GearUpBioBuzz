@@ -29,7 +29,7 @@ abstract class TeleOperation(val isRed: Boolean): LinearOpMode() {
         val driveMachine = DriveMachine(hw)
         val robotState = RobotState(hw, isRed, poseSet = poseSet)
         val gamepadState = GamepadState(gamepad1, gamepad2)
-        val aimingMachine = AimingMachine(hw, poseSet)
+        val aimingMachine = AimingMachine(hw, poseSet, robotState)
         val intakeShootMachine = IntakeShootMachine(hw)
         val rampMachine = RampMachine(hw)
 

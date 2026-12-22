@@ -33,14 +33,16 @@ class ShooterSteper : LinearOpMode() {
         val gamepadState = GamepadState(gamepad1, gamepad2)
         val shooterImpl = ShooterImpl(hw)
         val intakeShootMachine = IntakeShootMachine(hw)
-        val turretImplPID = TurretImplPID(hw)
-        val aimingMachine = AimingMachine(hw,poseSet)
+        val turretImplPID = TurretImplPID(hw, robotState)
+        val aimingMachine = AimingMachine(hw, poseSet, robotState)
 
         waitForStart()
 
         robotState.init(poseSet.CORNER_START)
 
         intakeShootMachine.init()
+
+        robotState.liveUpdate = true
 
         while(opModeIsActive()){
             val start = System.nanoTime()
@@ -67,7 +69,7 @@ class ShooterSteper : LinearOpMode() {
             telemetry.addData("push threshold", shooterImpl.pushThreshold)
             telemetry.addData("RightHive", robotState.rightHive)
             telemetry.addData("TurretTarget", target)
-            telemetry.addData("ActualTurret", turretImplPID.currentDeg)
+            telemetry.addData("ActualTurret", robotState.currentDeg)
 
 
             if (gamepad2.x) {

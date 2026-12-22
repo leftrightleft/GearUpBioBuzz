@@ -114,7 +114,7 @@ abstract class LinearAuto(private val isRed: Boolean) : LinearOpMode() {
         val driveMachine = DriveMachine(hw)
         val intakeShootMachine = IntakeShootMachine(hw, isAuto = true)
         val rampMachine = RampMachine(hw)
-        val aimingMachine = AimingMachine(hw, poseSet)
+        val aimingMachine = AimingMachine(hw, poseSet, robotState)
         //aim
 
         //prep to bulk read

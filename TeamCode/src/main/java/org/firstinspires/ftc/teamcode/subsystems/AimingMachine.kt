@@ -13,7 +13,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
 
-class AimingMachine(private val hw: GerthaHardwareMap, private val poseSet: PoseSet) {
+class AimingMachine(private val hw: GerthaHardwareMap, private val poseSet: PoseSet, private val robotState: RobotState) {
 
     enum class State {
         FULL,
@@ -31,7 +31,7 @@ class AimingMachine(private val hw: GerthaHardwareMap, private val poseSet: Pose
     var justTransitioned = true
 
     val shooterImpl = ShooterImpl(hw)
-    val turretImplPID = TurretImplPID(hw)
+    val turretImplPID = TurretImplPID(hw, robotState)
 
     var targetPose = poseSet.LEFT_HIVE_AT
 

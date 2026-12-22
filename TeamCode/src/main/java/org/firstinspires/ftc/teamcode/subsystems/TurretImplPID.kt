@@ -8,10 +8,9 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 
-class TurretImplPID(private val hw: GerthaHardwareMap) {
+class TurretImplPID(private val hw: GerthaHardwareMap, private val robotState: RobotState) {
 
     //servo is in CR, counter clockwise is positive ticks, don't know ticks per degree yet
-var currentDeg = 0.0
     companion object {
         const val TICKS_PER_DEGREE = 74.959
         const val CLOCKWISE_DEG_LIMIT = -90.0
@@ -44,9 +43,7 @@ var currentDeg = 0.0
         } else if (targetDeg < CLOCKWISE_DEG_LIMIT) {
             targetDeg = CLOCKWISE_DEG_LIMIT
         }
-
-        currentDeg = hw.pollenTurretEncoder.getCurrentPosition() / TICKS_PER_DEGREE
-        val errorDeg = targetDeg - currentDeg
+        val errorDeg = targetDeg - robotState.currentDeg
 
         val currentTime = System.nanoTime() / 1e9
         var dt = 0.0
@@ -58,6 +55,8 @@ var currentDeg = 0.0
         val p = kp * errorDeg
 
         val d = if (dt > 0.0) kd * (errorDeg - prevError) / dt else 0.0
+
+        prevError = errorDeg
 
         if (abs(d/kd) < I_SPEED_LIMIT) {
             I_sum += errorDeg * dt
