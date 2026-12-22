@@ -43,8 +43,6 @@ jobs:
        github.ref_type == 'branch' && (github.ref_name == 'master' || github.ref_name == 'weekly-software-review'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      REPORT_CHAR_LIMIT: '30000'
     permissions:
       contents: read
       issues: read
@@ -97,7 +95,6 @@ jobs:
           # The prompt is the tracked Markdown file. Only its data is temporary.
           jq --arg mode "$mode" --arg base "$base" --arg week "$week" --arg files "$files" \
             '{mode: $mode, base: $base, week: $week, head: env.GITHUB_SHA, repo: env.REPO_URL,
-              report_char_limit: (env.REPORT_CHAR_LIMIT | tonumber),
               changed_paths: ($files | split("\n")), reviews: .}' "$reviews" > .github/gearup/context.json
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "previous=$(jq -r '.[0].number // empty' "$reviews")" >> "$GITHUB_OUTPUT"
@@ -109,21 +106,22 @@ jobs:
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           prompt-file: .github/gearup/weekly-review.md
+          output-file: ${{ runner.temp }}/gearup-review.md
           effort: high
           permission-profile: ':read-only'
           safety-strategy: drop-sudo
 
-      - name: Preview the exact issue and add workflow controls
+      - name: Preview the full review and prepare the issue
         if: steps.context.outputs.mode != ''
         id: preview
         shell: bash
         env:
-          REPORT: ${{ steps.codex.outputs.final-message }}
           MODE: ${{ steps.context.outputs.mode }}
           PREVIOUS: ${{ steps.context.outputs.previous }}
         run: |
-          if [[ ! "$REPORT" =~ [^[:space:]] || ${#REPORT} -gt "$REPORT_CHAR_LIMIT" ]]; then
-            echo "Expected a nonempty review of at most $REPORT_CHAR_LIMIT characters. Got ${#REPORT}." >&2
+          REPORT=$(<"$RUNNER_TEMP/gearup-review.md")
+          if [[ ! "$REPORT" =~ [^[:space:]] ]]; then
+            echo "The review is empty." >&2
             exit 1
           fi
           # Allow source URLs at this commit. Reject old links and accidental secrets.
@@ -143,9 +141,7 @@ jobs:
             fi
           fi
           if [[ -n "$PREVIOUS" ]]; then links+=" · [Previous review]($REPO_URL/issues/$PREVIOUS)"; fi
-          body=$(cat <<EOF
-          $REPORT
-
+          footer=$(cat <<EOF
           ---
 
           $links
@@ -161,7 +157,19 @@ jobs:
           </details>
           EOF
           )
-          printf '# %s\n\n%s\n' "$title" "$body" >> "$GITHUB_STEP_SUMMARY"
+          printf '# %s\n\n%s\n\n%s\n' "$title" "$REPORT" "$footer" >> "$GITHUB_STEP_SUMMARY"
+
+          # Leave room for the marker and footer. A condensed issue links back to the full summary.
+          issue_bytes=60000
+          if (( $(printf %s "$REPORT" | wc -c) > issue_bytes )); then
+            compact=$(sed '/^<details>$/,/^<\/details>$/d' <<< "$REPORT")
+            if (( $(printf %s "$compact" | wc -c) > issue_bytes )); then
+              # Keep whole priority rows if the visible text alone is still too long.
+              compact=$(LC_ALL=C awk -v max="$issue_bytes" '!/^\|/ || (bytes += length($0) + 1) > max {exit} {print}' <<< "$REPORT")
+            fi
+            REPORT="$compact"$'\n\n'"Condensed for GitHub. [Read the full review in the run summary]($REPO_URL/actions/runs/$GITHUB_RUN_ID)."
+          fi
+          body="$REPORT"$'\n\n'"$footer"
           delimiter=$(cat /proc/sys/kernel/random/uuid)
           printf 'title=%s\nbody<<%s\n%s\n%s\n' "$title" "$delimiter" "$body" "$delimiter" >> "$GITHUB_OUTPUT"
 
