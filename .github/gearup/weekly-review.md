@@ -8,12 +8,19 @@ Write the GitHub issue body in Markdown for our high school FTC BIOBUZZ team. So
 2. In `changes` mode, use `git log` and `git diff` between the supplied base and head commits. Use the week boundary to distinguish this week's changes from older work. Trace the changed paths through callers and at least one relevant older subsystem. Rotate coverage toward code we haven't checked recently.
 3. In `snapshot` mode, review the current robot even with no changed paths. Trace Auto and TeleOp into shared subsystems. Don't claim anything changed this week.
 4. Recheck past findings from the six most recent reviews, including closed ones. Match by behavior, source and any old Key markers. Cite the most recent relevant issue as plain #N. Never copy hidden comments, old links or tracking keys into your reply. Base status on the current code. Ignore issue state and task progress in previous reports.
-5. Prioritize reliable Auto, repeatable hive tips, flower control, localization, intake, shooter, turret, sensors and loop timing. Skip vendor code, cosmetic nits and unchanged low-impact advice. Distinguish code behavior from possible robot effects. Never claim you ran a test.
+5. Prioritize reliable Auto, repeatable hive tips, flower control, localization, intake, shooter, turret, sensors and loop timing. Distinguish code behavior from possible robot effects. Never claim you ran a test.
+
+## Choose findings by impact
+
+- Let the evidence determine the count. There is no minimum or maximum number of findings. Combine symptoms that share a root cause and name every affected area.
+- Include every 🔴 High finding supported by the code that could cost a scoring sequence, disrupt control or threaten match reliability.
+- Include 🟡 Medium findings when there's a clear way to improve accuracy, reliability or test data. Include 🔵 Low findings only when they offer meaningful engineering value.
+- Skip vendor code, cosmetic nits, speculation, unchanged low-impact advice and filler. Zero findings is fine. If nothing stands out, skip the table, briefly describe what you checked and suggest one measurable practice test.
 
 ## Keep the review easy to skim
 
-- When there are findings, start directly with the priority table. Skip any opening sentence. Aim for 200 visible words. Include at most four findings total. When no issues stand out, summarize the useful changes or current behavior and give one measurable practice check. Never invent findings.
-- Use the example layout below. Sort the table by match impact. 🔴 High can cost a scoring sequence or control of the robot. 🟡 Medium affects accuracy, reliability or test data. 🔵 Low is a small improvement. Put 🟢 Fixed last.
+- When there are findings, start directly with the priority table. Skip any opening sentence. Sort by match impact and put 🟢 Fixed last.
+- Aim for 50 visible words per finding, excluding links and collapsed explanations. Keep the full Markdown, including links and dropdowns, within `report_char_limit` characters from the context. If space is tight, trim optional extras, code examples and repeated wording first. Preserve high-priority findings and their tests.
 - Group open findings under the relevant emoji headings, highest priority area first. Use 🧭 Auto, 🎮 TeleOp, 📷 Vision, 🎯 Shooter & turret or the relevant subsystem. Name what the driver would notice. Mark each New, Still open, Returned or Needs testing. Keep the trigger, smallest useful fix and **🧪 How to test** visible. Give one action and an observable pass condition in plain text. Never use task lists or checkboxes anywhere in the review.
 - Verify the source line at HEAD. Use the context's repo URL, full head SHA, repo-relative path and actual #L line number in place of all example values. Only use those source links and plain #N references. Never include secrets, mentions, images or external links.
 - Give each open finding one collapsed `<details>` block titled **💡 Why does this happen?** as shown below. Walk through a concrete input or loop using the real code, explain what the robot could do and why the fix works. End with one takeaway students can reuse. Stay under 100 words per block. When useful, show the original and proposed code in up to six lines total. Label suggestions clearly. Keep code blocks inside the dropdown.

@@ -30,7 +30,7 @@ env:
      | (.body // "") as $body
      | .number as $number
      | $body | capture("^<!-- gearup-weekly:v[12] run=(?<run>[0-9]+) head=(?<head>[0-9a-f]{40})( delivery=(pending|sent|rejected))? -->")
-     | . + {number: $number, body: $body[:12000]}][:6]
+     | . + {number: $number, body: $body}][:6]
 
 jobs:
   review:
@@ -43,6 +43,8 @@ jobs:
        github.ref_type == 'branch' && (github.ref_name == 'master' || github.ref_name == 'weekly-software-review'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      REPORT_CHAR_LIMIT: '30000'
     permissions:
       contents: read
       issues: read
@@ -95,6 +97,7 @@ jobs:
           # The prompt is the tracked Markdown file. Only its data is temporary.
           jq --arg mode "$mode" --arg base "$base" --arg week "$week" --arg files "$files" \
             '{mode: $mode, base: $base, week: $week, head: env.GITHUB_SHA, repo: env.REPO_URL,
+              report_char_limit: (env.REPORT_CHAR_LIMIT | tonumber),
               changed_paths: ($files | split("\n")), reviews: .}' "$reviews" > .github/gearup/context.json
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           echo "previous=$(jq -r '.[0].number // empty' "$reviews")" >> "$GITHUB_OUTPUT"
@@ -119,8 +122,8 @@ jobs:
           MODE: ${{ steps.context.outputs.mode }}
           PREVIOUS: ${{ steps.context.outputs.previous }}
         run: |
-          if [[ ! "$REPORT" =~ [^[:space:]] || ${#REPORT} -gt 12000 ]]; then
-            echo "Review is empty or too long." >&2
+          if [[ ! "$REPORT" =~ [^[:space:]] || ${#REPORT} -gt "$REPORT_CHAR_LIMIT" ]]; then
+            echo "Expected a nonempty review of at most $REPORT_CHAR_LIMIT characters. Got ${#REPORT}." >&2
             exit 1
           fi
           # Allow source URLs at this commit. Reject old links and accidental secrets.
