@@ -106,6 +106,7 @@ jobs:
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           prompt-file: .github/gearup/weekly-review.md
+          effort: high
           permission-profile: ':read-only'
           safety-strategy: drop-sudo
 
