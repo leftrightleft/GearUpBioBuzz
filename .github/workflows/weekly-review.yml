@@ -9,102 +9,180 @@ on:
       force_review:
         description: Force review even if no code changed
         type: boolean
-        required: false
         default: false
       publish:
         description: Create a GitHub issue (leave unchecked to preview only)
         type: boolean
-        required: false
         default: false
-
-env:
-  FORCE_REVIEW: ${{ inputs.force_review }}
 
 permissions: {}
 concurrency:
   group: gearup-weekly-review
   cancel-in-progress: false
 
+env:
+  REPO_URL: https://github.com/${{ github.repository }}
+  ISSUES: repos/${{ github.repository }}/issues
+  REVIEW_LIST: repos/${{ github.repository }}/issues?state=all&sort=created&direction=desc&per_page=100
+  # Read our six latest reviews, including closed issues and the original issue format.
+  HISTORY: |
+    [.[][] | select(.user.login == "github-actions[bot]" and .pull_request == null)
+     | (.body // "") as $body
+     | .number as $number
+     | $body | capture("^<!-- gearup-weekly:v[12] run=(?<run>[0-9]+) head=(?<head>[0-9a-f]{40})( delivery=(pending|sent|rejected))? -->")
+     | . + {number: $number, body: $body[:12000]}][:6]
+
 jobs:
   review:
+    # Scheduled reviews require team opt-in. The personal fork is manual only.
     if: >-
       (github.repository == 'GearUp12499-org/GearUpBioBuzz' &&
-       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-       (github.event_name == 'workflow_dispatch' ||
-        (github.event_name == 'schedule' && vars.WEEKLY_REVIEW_ENABLED == 'true'))) ||
-      (github.repository == 'leftrightleft/GearUpBioBuzz' &&
-       github.event_name == 'workflow_dispatch' &&
-       (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
-        github.ref == 'refs/heads/weekly-software-review'))
+       github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' &&
+       (github.event_name == 'workflow_dispatch' || vars.WEEKLY_REVIEW_ENABLED == 'true')) ||
+      (github.repository == 'leftrightleft/GearUpBioBuzz' && github.event_name == 'workflow_dispatch' &&
+       github.ref_type == 'branch' && (github.ref_name == 'master' || github.ref_name == 'weekly-software-review'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
       issues: read
     outputs:
-      run_review: ${{ steps.context.outputs.run_review }}
-      report: ${{ steps.codex.outputs.final-message }}
-      base: ${{ steps.context.outputs.base }}
-      day: ${{ steps.context.outputs.day }}
+      previous: ${{ steps.context.outputs.previous }}
+      title: ${{ steps.preview.outputs.title }}
+      body: ${{ steps.preview.outputs.body }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Run offline checks on the personal fork
-        if: github.repository == 'leftrightleft/GearUpBioBuzz'
-        run: python3 -B .github/gearup/test_review.py -v
-      - name: Find the weekly diff and load earlier reviews
+
+      - name: Find robot changes and collect previous reviews
         id: context
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH_REQUESTED: ${{ inputs.publish }}
-        run: python3 -I .github/gearup/review.py prepare
-      - name: Review the robot code
-        if: steps.context.outputs.run_review == 'true'
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_review }}
+          HAS_ISSUES: ${{ github.event.repository.has_issues }}
+        run: |
+          reviews="$RUNNER_TEMP/reviews.json"
+          if [[ "$HAS_ISSUES" == false ]]; then
+            echo '[]' > "$reviews"
+          else
+            gh api --paginate "$REVIEW_LIST" | jq -s "$HISTORY" > "$reviews"
+          fi
+          if jq -e 'any(.[]; .run == env.GITHUB_RUN_ID)' "$reviews" >/dev/null; then
+            echo "This run already created an issue." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          week=$(git rev-list --first-parent -1 --before='7 days ago' HEAD)
+          week=${week:-$(git mktree </dev/null)}
+          base=$(jq -r '.[0].head // empty' "$reviews")
+          if [[ -n "$base" ]]; then
+            git merge-base --is-ancestor "$base" HEAD || { echo "Previous review is outside this branch."; exit 1; }
+          else
+            base=$week
+          fi
+          files=$(git diff --name-only --no-renames "$base" HEAD -- ':(glob)TeamCode/**/*.java' ':(glob)TeamCode/**/*.kt' \
+            TeamCode/build.gradle TeamCode/build.gradle.kts build.gradle build.common.gradle build.dependencies.gradle settings.gradle)
+          if [[ -z "$files" && "$FORCE" != true ]]; then
+            echo "No robot code or build changes. Skipping review." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mode=changes
+          if [[ -z "$files" ]]; then mode=snapshot; fi
+
+          # The prompt is the tracked Markdown file. Only its data is temporary.
+          jq --arg mode "$mode" --arg base "$base" --arg week "$week" --arg files "$files" \
+            '{mode: $mode, base: $base, week: $week, head: env.GITHUB_SHA, repo: env.REPO_URL,
+              changed_paths: ($files | split("\n")), reviews: .}' "$reviews" > .github/gearup/context.json
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "previous=$(jq -r '.[0].number // empty' "$reviews")" >> "$GITHUB_OUTPUT"
+
+      - name: Write the Markdown review
+        if: steps.context.outputs.mode != ''
         id: codex
         uses: openai/codex-action@7c536bb5d85a1862fb9196883f1e73ac7f857114 # v1.15
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
-          prompt-file: .github/gearup/run-prompt.md
-          output-schema-file: .github/gearup/report.schema.json
+          prompt-file: .github/gearup/weekly-review.md
           permission-profile: ':read-only'
           safety-strategy: drop-sudo
-      - name: Preview the GitHub issue in the run summary
-        if: steps.context.outputs.run_review == 'true'
+
+      - name: Preview the exact issue and add workflow controls
+        if: steps.context.outputs.mode != ''
+        id: preview
+        shell: bash
         env:
           REPORT: ${{ steps.codex.outputs.final-message }}
-          BASE: ${{ steps.context.outputs.base }}
-          DAY: ${{ steps.context.outputs.day }}
-        run: python3 -I .github/gearup/review.py preview
+          MODE: ${{ steps.context.outputs.mode }}
+          PREVIOUS: ${{ steps.context.outputs.previous }}
+        run: |
+          if [[ ! "$REPORT" =~ [^[:space:]] || ${#REPORT} -gt 12000 ]]; then
+            echo "Review is empty or too long." >&2
+            exit 1
+          fi
+          # Allow source URLs at this commit. Reject old links and accidental secrets.
+          remaining=${REPORT//"$REPO_URL/blob/$GITHUB_SHA/"/}
+          if grep -Eiq '@|<!--|gh[pousr]_|sk-[a-z0-9_-]{20,}|<script|!\[|https?://|www\.|<img|<a |javascript:|data:text|REPO/blob/SHA' <<< "$remaining"; then
+            echo "Unexpected mention, link, markup or possible secret." >&2
+            exit 1
+          fi
+          title="Gear Up 12499 | Software review · $(TZ=America/Los_Angeles date +%F)"
+          if [[ "$GITHUB_REPOSITORY" == leftrightleft/* ]]; then title="[Test] $title"; fi
+          if [[ "$MODE" == snapshot ]]; then title="$title (snapshot)"; fi
+          links="[Reviewed commit]($REPO_URL/commit/$GITHUB_SHA)"
+          if [[ "$MODE" == changes ]]; then
+            base=$(jq -r .base .github/gearup/context.json)
+            if git cat-file -e "$base^{commit}" 2>/dev/null; then
+              links+=" · [Changes reviewed]($REPO_URL/compare/$base...$GITHUB_SHA)"
+            fi
+          fi
+          if [[ -n "$PREVIOUS" ]]; then links+=" · [Previous review]($REPO_URL/issues/$PREVIOUS)"; fi
+          body=$(cat <<EOF
+          $REPORT
+
+          ---
+
+          $links
+
+          Static review. Verify behavior on the robot.
+
+          <details>
+          <summary>How to stop reviews</summary>
+
+          - Open [the workflow]($REPO_URL/actions/workflows/weekly-review.yml) → three dots → **Disable workflow**.
+          - Open [this run]($REPO_URL/actions/runs/$GITHUB_RUN_ID) → **Cancel workflow** if still running.
+
+          </details>
+          EOF
+          )
+          printf '# %s\n\n%s\n' "$title" "$body" >> "$GITHUB_STEP_SUMMARY"
+          delimiter=$(cat /proc/sys/kernel/random/uuid)
+          printf 'title=%s\nbody<<%s\n%s\n%s\n' "$title" "$delimiter" "$body" "$delimiter" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: review
-    if: >-
-      success() && needs.review.outputs.run_review == 'true' &&
-      ((github.repository == 'GearUp12499-org/GearUpBioBuzz' &&
-        github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-        ((github.event_name == 'schedule' && vars.WEEKLY_REVIEW_ENABLED == 'true') ||
-         (github.event_name == 'workflow_dispatch' && inputs.publish))) ||
-       (github.repository == 'leftrightleft/GearUpBioBuzz' &&
-        github.event_name == 'workflow_dispatch' && inputs.publish &&
-        (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
-         github.ref == 'refs/heads/weekly-software-review')))
+    if: needs.review.outputs.body != '' && (github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
       issues: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Create the weekly review issue
+      # No checkout or model access in this job. Treat the Markdown as data.
+      - name: Create one review issue
+        shell: bash
         env:
-          REPORT: ${{ needs.review.outputs.report }}
-          BASE: ${{ needs.review.outputs.base }}
-          DAY: ${{ needs.review.outputs.day }}
           GH_TOKEN: ${{ github.token }}
-          PUBLISH_REQUESTED: ${{ inputs.publish }}
-        run: python3 -I .github/gearup/review.py publish
+          TITLE: ${{ needs.review.outputs.title }}
+          BODY: ${{ needs.review.outputs.body }}
+          PREVIOUS: ${{ needs.review.outputs.previous }}
+        run: |
+          latest=$(gh api --paginate "$REVIEW_LIST" | jq -sr "$HISTORY | .[0].number // empty")
+          if [[ "$latest" != "$PREVIOUS" ]]; then
+            echo "Another review was published. Skipping this one." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          marker="<!-- gearup-weekly:v2 run=$GITHUB_RUN_ID head=$GITHUB_SHA -->"
+          url=$(gh api "$ISSUES" -f title="$TITLE" -f body="$marker"$'\n'"$BODY" --jq .html_url)
+          echo "[Open the review]($url)" >> "$GITHUB_STEP_SUMMARY"
